@@ -8,7 +8,7 @@ load_dotenv()
 # Document analysis (OpenRouter)
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
 OPENROUTER_API_URL = "https://openrouter.ai/api/v1/chat/completions"
-OPENROUTER_MODEL = "openrouter/auto"
+OPENROUTER_MODEL = "openrouter/free"
 
 # Uploads
 UPLOAD_DIR = "uploads"

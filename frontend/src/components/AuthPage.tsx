@@ -9,7 +9,6 @@ export default function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
   const [password, setPassword] = useState('');
   const [show, setShow] = useState(false);
   const [error, setError] = useState('');
-  const [welcome, setWelcome] = useState('');
   const [busy, setBusy] = useState(false);
 
   async function handleSubmit(e: FormEvent) {
@@ -17,10 +16,9 @@ export default function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
     setError('');
     setBusy(true);
     try {
-      const user = isSignup
-        ? await signup(name, email, password)
-        : await login(email, password);
-      setWelcome(user.name);
+      if (isSignup) await signup(name, email, password);
+      else await login(email, password);
+      window.location.hash = '#upload';
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong.');
     } finally {
@@ -59,61 +57,53 @@ export default function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
       </aside>
 
       <section className="auth-form">
-        {welcome ? (
-          <div className="auth-card">
-            <h1>You’re in, {welcome}.</h1>
-            <p className="auth-sub">The upload screen is coming next.</p>
-            <a href="#">Back to home</a>
-          </div>
-        ) : (
-          <form className="auth-card" onSubmit={handleSubmit}>
-            <h1>{isSignup ? 'Create your account' : 'Welcome back'}</h1>
-            <p className="auth-sub">
-              {isSignup
-                ? 'Check your first document in a few minutes.'
-                : 'Log in to see your documents.'}
-            </p>
+        <form className="auth-card" onSubmit={handleSubmit}>
+          <h1>{isSignup ? 'Create your account' : 'Welcome back'}</h1>
+          <p className="auth-sub">
+            {isSignup
+              ? 'Check your first document in a few minutes.'
+              : 'Log in to see your documents.'}
+          </p>
 
-            {isSignup && (
-              <label>
-                Full name
-                <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Ada Okafor" autoComplete="name" required minLength={2} />
-              </label>
-            )}
+          {isSignup && (
             <label>
-              Email
-              <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" required />
+              Full name
+              <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Ada Okafor" autoComplete="name" required minLength={2} />
             </label>
+          )}
+          <label>
+            Email
+            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" required />
+          </label>
 
-            <label htmlFor="password">Password</label>
-            <div className="auth-password">
-              <input
-                id="password"
-                type={show ? 'text' : 'password'}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder={isSignup ? 'At least 8 characters' : 'Your password'}
-                autoComplete={isSignup ? 'new-password' : 'current-password'}
-                required
-                minLength={isSignup ? 8 : 1}
-              />
-              <button type="button" onClick={() => setShow(!show)} aria-label={show ? 'Hide password' : 'Show password'}>
-                {show ? 'Hide' : 'Show'}
-              </button>
-            </div>
-
-            {error && <p className="auth-error" role="alert">{error}</p>}
-
-            <button className="btn btn-navy" disabled={busy}>
-              {busy ? 'Please wait…' : isSignup ? 'Sign up' : 'Log in'}
+          <label htmlFor="password">Password</label>
+          <div className="auth-password">
+            <input
+              id="password"
+              type={show ? 'text' : 'password'}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder={isSignup ? 'At least 8 characters' : 'Your password'}
+              autoComplete={isSignup ? 'new-password' : 'current-password'}
+              required
+              minLength={isSignup ? 8 : 1}
+            />
+            <button type="button" onClick={() => setShow(!show)} aria-label={show ? 'Hide password' : 'Show password'}>
+              {show ? 'Hide' : 'Show'}
             </button>
+          </div>
 
-            <p className="auth-switch">
-              {isSignup ? 'Already have an account? ' : 'New here? '}
-              <a href={isSignup ? '#login' : '#signup'}>{isSignup ? 'Log in' : 'Sign up'}</a>
-            </p>
-          </form>
-        )}
+          {error && <p className="auth-error" role="alert">{error}</p>}
+
+          <button className="btn btn-navy" disabled={busy}>
+            {busy ? 'Please wait…' : isSignup ? 'Sign up' : 'Log in'}
+          </button>
+
+          <p className="auth-switch">
+            {isSignup ? 'Already have an account? ' : 'New here? '}
+            <a href={isSignup ? '#login' : '#signup'}>{isSignup ? 'Log in' : 'Sign up'}</a>
+          </p>
+        </form>
       </section>
     </main>
   );

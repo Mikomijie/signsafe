@@ -22,9 +22,9 @@ export default function Talk() {
           <span>“Who pays if the roof leaks?”</span>
         </div>
 
-        <button className="btn btn-navy" style={{ marginTop: 24 }}>
-          Upload your document
-        </button>
+        <a href="#upload" className="btn btn-navy" style={{ marginTop: 24, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+  Upload your document
+</a>
       </div>
     </section>
   );

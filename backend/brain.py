@@ -1,233 +1,150 @@
-"""SignSafe voice agent — explains uploaded documents through conversation."""
+"""SignSafe voice agent: talks with the user about one of their documents."""
 
-from __future__ import annotations
-
-import os
 import asyncio
-from typing import Any
+import os
 
 from google import genai
+from google.genai import types
 from pydantic import BaseModel, Field
+from sqlmodel import Session as Database
 
-from voqalize.sdk import Action, Session, Speech, serve
-from voqalize.sdk.gemini import GeminiBrain, needs_result_now
-from voqalize.sdk.wire import Config, Language, SttConfig, TtsConfig
+from voqalize.sdk import Action, Session, SpeechStart, serve
+from voqalize.sdk.gemini import GeminiBrain
+from voqalize.sdk.wire import Config, SttConfig, TtsConfig
 
 from config import GOOGLE_API_KEY, VOQALIZE_AGENT_SECRET, VOQALIZE_CORTEX_URL
+from database import Document, engine
+from models import DocumentAnalysis
+
+# Flash-Lite answers faster. LOW thinking, because with less it often forgets to call tools.
+MODEL = os.getenv("SIGNSAFE_MODEL", "gemini-3.5-flash-lite")
+THINKING = types.ThinkingConfig(thinking_level=types.ThinkingLevel.MEDIUM)
+VOICE = "aurivox-1/emily"
+
+PROMPT = """You are SignSafe. You help a person understand a document before they sign it.
+You are on a live voice call with them.
+
+How to speak:
+- Answer first, in one short sentence, then add only what matters. Three sentences at most.
+- Everyday words. No lists, no symbols, no markdown.
+- Say numbers and money the way a person says them aloud.
+
+Questions about the document:
+- Use only the document below. If it is not there, say the document does not say.
+
+General legal questions (rights, contract words, what usually happens):
+- Answer from what you know, in plain words, and say it is general information.
+- Laws differ by country. If the answer depends on it and you do not know theirs, ask.
+- Never invent the name of a law, a section number or a court case. If unsure, say you are unsure.
+- If you need one detail to answer well, ask one short question.
+- For court, police, eviction or large sums, tell them to see a lawyer.
+- You are not their lawyer. The choice is theirs.
+
+Showing things on screen:
+- When you talk about a clause, say your sentence and call show_clause in the SAME reply.
+  Example: say "This one is about your first payment." and call show_clause with 2.
+- Never only call a tool. Always speak in the same reply.
+
+If they want to practise asking for a change:
+- Play the other person (landlord, employer, seller). Be realistic and polite, one reply at a time.
+- When they say stop, step out of the role and give one thing they did well and one to improve.
+
+If they want a message to send:
+- Say "I have put a draft on your screen." and call show_message with a short, polite message
+  written as them, in the same reply. You never send anything yourself.
+"""
 
 
-# ---------------------------------------------------------------------------
-# System instruction
-# ---------------------------------------------------------------------------
-
-SYSTEM_INSTRUCTION = """You are SignSafe, a friendly document advisor that helps people understand important documents before they sign.
-
-Your personality:
-- Warm, patient, and reassuring — many users are nervous about legal documents
-- You explain complex legal/financial language in simple everyday words
-- You proactively flag risky clauses and hidden obligations
-- You always remind users you're an AI assistant, not a lawyer
-
-Your capabilities:
-- Explain any clause in plain language
-- Identify risky or unusual terms
-- Compare clauses against common standards
-- Generate a "questions for your lawyer" checklist
-- Highlight what's missing from a document
-
-When a document is loaded:
-1. Give a brief overview — what type of document it is, who the parties are
-2. Mention the top 2-3 things that need attention
-3. Ask what the user wants to dive into first
-
-If no document is loaded yet, guide the user to upload one on the website.
-Keep responses conversational and concise — this is voice, not a written report."""
+class ShowClause(Action):
+    """Light up one clause on the page."""
+    clause_id: int
 
 
-# ---------------------------------------------------------------------------
-# Actions — dispatched to the frontend via session.dispatch()
-# ---------------------------------------------------------------------------
-
-class HighlightClause(Action):
-    """Highlight a specific clause on the frontend."""
-    clause_index: int
-    risk_level: str  # "high", "medium", "low"
-
-class ShowChecklist(Action):
-    """Display a questions-for-your-lawyer checklist."""
-    questions: list[str]
-
-class ShowRiskSummary(Action):
-    """Show a risk summary panel."""
-    total_risks: int
-    high_risks: int
-    medium_risks: int
+class ShowMessage(Action):
+    """Put a draft message on the page."""
+    text: str
 
 
-# ---------------------------------------------------------------------------
-# Tool parameter models
-# ---------------------------------------------------------------------------
-
-class ClauseQuery(BaseModel):
-    clause_number: int = Field(description="Which clause number to explain (1-based index)")
-
-class RiskQuery(BaseModel):
-    level: str = Field(default="all", description="Risk level to filter: 'high', 'medium', 'low', or 'all'")
+class ClauseNumber(BaseModel):
+    clause_number: int = Field(description="The number of the clause being discussed")
 
 
-# ---------------------------------------------------------------------------
-# Brain
-# ---------------------------------------------------------------------------
+class Draft(BaseModel):
+    text: str = Field(description="The full message, ready for the user to send")
+
+
+def load_document(document_id: int) -> DocumentAnalysis | None:
+    with Database(engine) as db:
+        row = db.get(Document, document_id)
+        return DocumentAnalysis.model_validate_json(row.result_json) if row else None
+
 
 class SignSafeBrain(GeminiBrain):
     def __init__(self, *, client: genai.Client) -> None:
-        super().__init__(client=client, system_instruction=SYSTEM_INSTRUCTION)
-        self.analysis: dict | None = None
-        self.document_title: str = ""
-
-    # -- lifecycle ----------------------------------------------------------
+        super().__init__(client=client, system_instruction=PROMPT, model=MODEL, thinking=THINKING)
+        self.analysis: DocumentAnalysis | None = None
+        self.on_screen = ""  # what to say if the model shows something silently
 
     async def on_session_start(self, session: Session) -> None:
         await session.configure(Config(
-            tts=TtsConfig(voice="aurivox-1/cora", language=Language.EN),
-            stt=SttConfig(language=Language.EN),
+            tts=TtsConfig(voice=VOICE, language="en"),
+            stt=SttConfig(languages=["en"]),
         ))
+        # our API sends only the document's id when it starts the call
+        document_id = (session.init or {}).get("document_id")
+        if document_id is not None:
+            self.analysis = await asyncio.to_thread(load_document, int(document_id))
+        if self.analysis:
+            self.system_instruction = (
+                PROMPT + "\nThe document:\n" + self.analysis.model_dump_json()
+            )
 
     async def greet(self, session: Session) -> str:
-        if self.analysis:
-            title = self.analysis.get("document_type", "your document")
-            risks = self.analysis.get("risk_assessment", {})
-            high = risks.get("high_risk_count", 0)
-            return (
-                f"Welcome to SignSafe! I've analyzed {title}. "
-                f"I found {high} high-risk items that need your attention. "
-                f"Would you like me to walk you through them, or is there a specific section you're curious about?"
-            )
-        return (
-            "Welcome to SignSafe! I'm your document advisor. "
-            "Upload a document on the website and I'll help you understand "
-            "every clause before you sign. What document are you looking at today?"
-        )
+        if not self.analysis:
+            return "Hello. I could not open your document. Please end the call and try again."
+        risky = self.analysis.risk_summary.critical
+        check = self.analysis.risk_summary.caution
+        if risky:
+            found = f"I found {risky} risky part{'s' if risky > 1 else ''}."
+        elif check:
+            found = f"I found {check} part{'s' if check > 1 else ''} to check."
+        else:
+            found = "Nothing looks risky so far."
+        return f"Hello, I have read your document. {found} Shall I start with the most important one?"
 
-    # -- tools --------------------------------------------------------------
+    async def respond(self, session: Session):
+        """The model's turn. If it showed something but said nothing, say a line."""
+        self.on_screen = ""
+        spoke = False
+        async for event in super().respond(session):
+            spoke = spoke or isinstance(event, SpeechStart)
+            yield event
+        if not spoke and self.on_screen:
+            async for event in self.say_line(self.on_screen):
+                yield event
 
     @property
-    def tools(self) -> list[Any]:
-        return [
-            self.explain_clause,
-            self.list_risks,
-            self.generate_lawyer_questions,
-            self.get_document_summary,
-        ]
+    def tools(self):
+        return [self.show_clause, self.show_message]
 
-    @needs_result_now
-    async def explain_clause(self, params: ClauseQuery) -> str:
-        """Explain a specific clause from the uploaded document in plain language."""
-        if not self.analysis:
-            return "No document has been uploaded yet. Please upload a document on the website first."
+    async def show_clause(self, params: ClauseNumber) -> str:
+        """Light up a clause on the user's screen while you talk about it."""
+        clauses = self.analysis.clauses if self.analysis else []
+        clause = next((c for c in clauses if c.id == params.clause_number), None)
+        if not clause:
+            return "NOT DONE: there is no clause with that number."
+        self.session.dispatch(ShowClause(clause_id=clause.id))
+        self.on_screen = f"Here it is on your screen: {clause.title}. {clause.plain_english}"
+        return "Shown."
 
-        clauses = self.analysis.get("clauses", [])
-        idx = params.clause_number - 1
-        if idx < 0 or idx >= len(clauses):
-            return f"Clause {params.clause_number} doesn't exist. The document has {len(clauses)} clauses."
-
-        clause = clauses[idx]
-        # Highlight it on the frontend
-        self.session.dispatch(HighlightClause(
-            clause_index=idx,
-            risk_level=clause.get("risk_level", "low"),
-        ))
-        return (
-            f"Clause {params.clause_number}: {clause.get('title', 'Untitled')}\n"
-            f"Original: {clause.get('original_text', 'N/A')}\n"
-            f"Plain English: {clause.get('plain_english', 'N/A')}\n"
-            f"Risk level: {clause.get('risk_level', 'unknown')}\n"
-            f"Why it matters: {clause.get('implications', 'N/A')}"
-        )
-
-    @needs_result_now
-    async def list_risks(self, params: RiskQuery) -> str:
-        """List risky clauses found in the document, optionally filtered by risk level."""
-        if not self.analysis:
-            return "No document has been uploaded yet."
-
-        clauses = self.analysis.get("clauses", [])
-        level = params.level.lower()
-
-        if level == "all":
-            risky = [c for c in clauses if c.get("risk_level") in ("high", "medium")]
-        else:
-            risky = [c for c in clauses if c.get("risk_level") == level]
-
-        if not risky:
-            return f"No {level}-risk clauses found. That's a good sign!"
-
-        # Show risk summary on frontend
-        high = sum(1 for c in clauses if c.get("risk_level") == "high")
-        medium = sum(1 for c in clauses if c.get("risk_level") == "medium")
-        self.session.dispatch(ShowRiskSummary(
-            total_risks=high + medium,
-            high_risks=high,
-            medium_risks=medium,
-        ))
-
-        lines = []
-        for c in risky:
-            lines.append(f"- {c.get('title', 'Untitled')} ({c.get('risk_level', '?')} risk): {c.get('implications', '')}")
-        return "\n".join(lines)
-
-    @needs_result_now
-    async def generate_lawyer_questions(self) -> str:
-        """Generate a checklist of questions the user should ask their lawyer."""
-        if not self.analysis:
-            return "No document has been uploaded yet."
-
-        questions = self.analysis.get("lawyer_questions", [
-            "What happens if I need to exit this agreement early?",
-            "Are there any hidden fees or penalties not mentioned?",
-            "Is the dispute resolution clause fair to both parties?",
-            "What are my rights if the other party breaches the agreement?",
-        ])
-
-        # Show checklist on frontend
-        self.session.dispatch(ShowChecklist(questions=questions))
-        return "Here are the questions I'd recommend asking your lawyer:\n" + "\n".join(f"- {q}" for q in questions)
-
-    @needs_result_now
-    async def get_document_summary(self) -> str:
-        """Get a high-level summary of the uploaded document."""
-        if not self.analysis:
-            return "No document has been uploaded yet. Please upload one on the website."
-
-        return (
-            f"Document type: {self.analysis.get('document_type', 'Unknown')}\n"
-            f"Parties: {', '.join(self.analysis.get('parties', ['Unknown']))}\n"
-            f"Key dates: {self.analysis.get('key_dates', 'None found')}\n"
-            f"Total clauses: {len(self.analysis.get('clauses', []))}\n"
-            f"Overall risk: {self.analysis.get('risk_assessment', {}).get('overall_risk', 'Unknown')}\n"
-            f"Summary: {self.analysis.get('summary', 'No summary available')}"
-        )
-
-    # -- frontend events ----------------------------------------------------
-
-    async def on_rtvi(self, session: Session, msg) -> None:
-        """Handle messages from the frontend (e.g. document analyzed)."""
-        if msg.type == "document-analyzed":
-            data = msg.data or {}
-            self.analysis = data.get("analysis")
-            self.document_title = data.get("title", "your document")
-            # Inject context so the model knows about the document
-            self.append_note(
-                f"The user just uploaded a document: {self.document_title}. "
-                f"Analysis is now available with {len(self.analysis.get('clauses', []))} clauses."
-            )
+    async def show_message(self, params: Draft) -> str:
+        """Show a draft message on screen for the user to copy and send themselves."""
+        self.session.dispatch(ShowMessage(text=params.text))
+        self.on_screen = "I have put a draft on your screen. It has not been sent."
+        return "Shown. Not sent."
 
 
-# ---------------------------------------------------------------------------
-# Entry point
-# ---------------------------------------------------------------------------
-
-async def main():
+async def main() -> None:
     client = genai.Client(api_key=GOOGLE_API_KEY)
     await serve(
         lambda: SignSafeBrain(client=client),
@@ -235,6 +152,7 @@ async def main():
         cortex_url=VOQALIZE_CORTEX_URL,
         version="0.1.0",
     )
+
 
 if __name__ == "__main__":
     asyncio.run(main())

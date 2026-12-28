@@ -41,6 +41,13 @@ Risk severity levels:
 - "caution": Clauses that are unusual, potentially unfavorable, or need clarification. Things like vague terms, automatic renewals, restrictive covenants.
 - "standard": Normal, expected clauses that are fair and balanced.
 
+Keep the reply short enough to finish:
+- At most 12 clauses, the most important ones first
+- "original_text": only the key sentence, at most 40 words
+- "plain_english": at most 2 short sentences
+- At most 2 red_flags and 2 questions per clause
+- At most 6 checklist items and 6 glossary terms
+
 Respond ONLY with valid JSON matching this exact structure:
 {
   "document_type": "sale_deed | lease | tenancy_agreement | employment_contract | loan_agreement | power_of_attorney | partnership_deed | other",
@@ -65,15 +72,8 @@ Respond ONLY with valid JSON matching this exact structure:
 }"""
 
 
-async def analyze_document(text: str) -> DocumentAnalysis:
-    """Send extracted text to OpenRouter and get back a structured analysis."""
-    analysis_id = str(uuid.uuid4())[:8]
-
-    # Trim very long documents so the AI responds quickly
-    if len(text) > 30000:
-        text = text[:30000] + "\n\n[Document truncated — showing first ~30,000 characters]"
-
-    # Call OpenRouter — same pattern as your Pocket Legal API
+async def ask_ai(text: str) -> dict:
+    """Ask OpenRouter once and return the JSON it wrote."""
     async with httpx.AsyncClient(timeout=120.0) as client:
         response = await client.post(
             OPENROUTER_API_URL,
@@ -89,37 +89,40 @@ async def analyze_document(text: str) -> DocumentAnalysis:
                     {"role": "system", "content": SYSTEM_PROMPT},
                     {"role": "user", "content": f"Analyze this document:\n\n{text}"}
                 ],
-                "max_tokens": 4000,
+                "max_tokens": 12000,
                 "temperature": 0.1
             }
         )
 
     if response.status_code != 200:
-        raise ValueError(f"AI service error: {response.status_code}")
+        raise ValueError(f"AI service error {response.status_code}: {response.text[:300]}")
 
-    data = response.json()
-    content = data["choices"][0]["message"]["content"]
+    content = response.json()["choices"][0]["message"].get("content")
+    if not content:
+        raise ValueError("The AI sent back no text.")
 
-    # Clean up — AI sometimes wraps JSON in ```json ... ```
-    content = content.strip()
-    if content.startswith("```"):
-        content = content.split("\n", 1)[1]
-        content = content.rsplit("```", 1)[0]
+    # Keep only the JSON part, even if the AI added words or ``` around it
+    start, end = content.find("{"), content.rfind("}")
+    if start == -1 or end == -1:
+        raise ValueError("The AI did not reply with JSON.")
+    return json.loads(content[start:end + 1])
 
-    result = json.loads(content)
 
-    # Build Clause objects from the AI response
+def build_analysis(result: dict) -> DocumentAnalysis:
+    """Turn the AI's JSON into our own shape."""
     clauses = []
-    for c in result.get("clauses", []):
+    for number, c in enumerate(result.get("clauses", []), start=1):
         clauses.append(Clause(
-            id=c["id"],
+            id=number,
             title=c["title"],
-            original_text=c["original_text"],
+            original_text=c.get("original_text", ""),
             plain_english=c["plain_english"],
-            severity=Severity(c["severity"]),
-            red_flags=c.get("red_flags", []),
-            questions_for_lawyer=c.get("questions_for_lawyer", [])
+            severity=Severity(str(c["severity"]).strip().lower()),
+            red_flags=c.get("red_flags") or [],
+            questions_for_lawyer=c.get("questions_for_lawyer") or []
         ))
+    if not clauses:
+        raise ValueError("The AI found no clauses.")
 
     # Count risk levels and decide overall rating
     critical = sum(1 for c in clauses if c.severity == Severity.critical)
@@ -128,7 +131,7 @@ async def analyze_document(text: str) -> DocumentAnalysis:
     overall = "high" if critical >= 2 else "medium" if critical >= 1 or caution >= 3 else "low"
 
     return DocumentAnalysis(
-        analysis_id=analysis_id,
+        analysis_id=str(uuid.uuid4())[:8],
         document_type=result.get("document_type", "unknown"),
         summary=result.get("summary", ""),
         clauses=clauses,
@@ -139,3 +142,19 @@ async def analyze_document(text: str) -> DocumentAnalysis:
         checklist=[ChecklistItem(**item) for item in result.get("checklist", [])],
         glossary=[GlossaryEntry(**entry) for entry in result.get("glossary", [])]
     )
+
+
+async def analyze_document(text: str) -> DocumentAnalysis:
+    """Analyze the text. Free models sometimes fail, so try up to 3 times."""
+    # Trim very long documents so the AI responds quickly
+    if len(text) > 30000:
+        text = text[:30000] + "\n\n[Document truncated — showing first ~30,000 characters]"
+
+    last_error: Exception = ValueError("No attempt made.")
+    for attempt in range(1, 4):
+        try:
+            return build_analysis(await ask_ai(text))
+        except Exception as err:
+            last_error = err
+            print(f"Attempt {attempt} failed: {err!r}")
+    raise last_error

@@ -37,8 +37,7 @@ export default function Hero() {
             Upload a lease, job offer or land agreement. SignSafe points to the
             risky clauses and explains them out loud, in plain words.
           </p>
-          <button className="btn btn-navy">Upload your document</button>
-        </div>
+<a href="#upload" className="btn btn-navy" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>Upload your document</a>        </div>
 
         <Catches />
         <Report />

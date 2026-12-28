@@ -4,9 +4,11 @@ import Talk from './components/Talk';
 import Footer from './components/Footer';
 import Legal from './components/Legal';
 import AuthPage from './components/AuthPage';
+import UploadPage from './components/UploadPage';
+import ResultPage from './components/ResultPage';
 
 // addresses that open their own page
-const PAGES = ['#privacy', '#terms', '#login', '#signup'];
+const PAGES = ['#privacy', '#terms', '#login', '#signup', '#upload'];
 
 export default function App() {
   const [hash, setHash] = useState(window.location.hash);
@@ -18,7 +20,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (PAGES.includes(hash)) window.scrollTo(0, 0);
+    if (PAGES.includes(hash) || hash.startsWith('#result/')) window.scrollTo(0, 0);
     else if (hash.length > 1) document.getElementById(hash.slice(1))?.scrollIntoView();
   }, [hash]);
 
@@ -26,6 +28,8 @@ export default function App() {
   if (hash === '#terms') return <Legal page="terms" />;
   if (hash === '#login') return <AuthPage key="login" mode="login" />;
   if (hash === '#signup') return <AuthPage key="signup" mode="signup" />;
+  if (hash === '#upload') return <UploadPage />;
+  if (hash.startsWith('#result/')) return <ResultPage key={hash} id={hash.slice(8)} />;
 
   return (
     <>
