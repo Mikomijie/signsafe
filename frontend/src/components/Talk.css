@@ -1,0 +1,62 @@
+.talk {
+  display: grid;
+  grid-template-columns: 1.15fr 0.85fr;
+  gap: 56px;
+  align-items: center;
+  padding-top: 80px;
+  padding-bottom: 100px;
+}
+
+.talk img {
+  aspect-ratio: 16 / 11;
+  border: 2px solid var(--navy);
+  outline: 2px solid var(--gold);
+  outline-offset: 5px;
+  border-radius: 22px;
+}
+
+.talk h2 {
+  margin: 0;
+  font-size: clamp(34px, 4.2vw, 54px);
+  line-height: 1.05;
+}
+
+.talk p {
+  margin: 18px 0 26px;
+  font-size: 18px;
+  color: var(--muted);
+}
+
+/* the questions share one spot and take turns */
+.questions {
+  display: grid;
+  background: #efe7d8;
+  border-radius: 16px;
+  padding: 20px 22px;
+  font: italic 400 26px / 1.3 var(--display);
+}
+.questions span {
+  grid-area: 1 / 1;
+  opacity: 0;
+  animation: ask 9s infinite;
+}
+.questions span:nth-child(1) { opacity: 1; }
+.questions span:nth-child(2) { animation-delay: 3s; }
+.questions span:nth-child(3) { animation-delay: 6s; }
+
+@keyframes ask {
+  0% { opacity: 0; transform: translateY(8px); }
+  4%, 29% { opacity: 1; transform: none; }
+  33%, 100% { opacity: 0; transform: translateY(-8px); }
+}
+
+/* phones and small tablets: picture on top */
+@media (max-width: 800px) {
+  .talk {
+    grid-template-columns: 1fr;
+    gap: 32px;
+    padding-top: 48px;
+    padding-bottom: 56px;
+  }
+  .questions { font-size: 22px; }
+}

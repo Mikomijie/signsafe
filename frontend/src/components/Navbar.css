@@ -1,0 +1,33 @@
+.navbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding-top: 28px;
+  padding-bottom: 28px;
+}
+
+.logo {
+  font: 400 30px var(--display);
+}
+
+.nav-links {
+  display: flex;
+  gap: 32px;
+  font-size: 15px;
+}
+
+.nav-links a:hover {
+  color: var(--gold-text);
+}
+
+.nav-actions {
+  display: flex;
+  gap: 10px;
+}
+
+/* On phones, hide the middle links */
+@media (max-width: 800px) {
+  .nav-links { display: none; }
+}

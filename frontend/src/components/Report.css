@@ -1,0 +1,75 @@
+/* full-width band, edge to edge */
+.report {
+  width: 100%;
+  margin: 56px 0 0;
+  padding: 72px max(32px, calc((100% - 1160px) / 2));
+  background: var(--navy);
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 56px;
+}
+
+/* the contract page */
+.report-page {
+  background: var(--ivory);
+  border-radius: 8px;
+  padding: 32px;
+  color: var(--muted);
+  font-size: 15px;
+}
+.report-page h3 {
+  margin: 0;
+  font: 400 28px var(--display);
+  color: var(--navy);
+}
+.report-page strong {
+  display: block;
+  margin-top: 20px;
+  color: var(--navy);
+}
+.report-page p { margin: 4px 0 0; }
+
+.mark {
+  background: linear-gradient(#f1ddb8, #f1ddb8) left / 0 100% no-repeat;
+  animation: sweep 9s infinite;
+}
+
+/* the notes share one spot and take turns */
+.report-notes { display: grid; align-content: center; }
+.note {
+  grid-area: 1 / 1;
+  opacity: 0;
+  color: var(--ivory);
+  animation: turn 9s infinite;
+}
+.note.turn-0 { opacity: 1; }
+.note small { font-size: 15px; color: #e5c892; }
+.note p {
+  margin: 10px 0 0;
+  font: 400 clamp(28px, 3.4vw, 44px) / 1.2 var(--display);
+}
+
+/* who goes when */
+.turn-1 { animation-delay: 3s; }
+.turn-2 { animation-delay: 6s; }
+
+@keyframes sweep {
+  0% { background-size: 0 100%; }
+  12%, 30% { background-size: 100% 100%; }
+  34%, 100% { background-size: 0 100%; }
+}
+@keyframes turn {
+  0% { opacity: 0; }
+  4%, 29% { opacity: 1; }
+  33%, 100% { opacity: 0; }
+}
+
+/* phones: page on top, note below */
+@media (max-width: 700px) {
+  .report {
+    grid-template-columns: 1fr;
+    gap: 32px;
+    padding: 40px 16px;
+  }
+  .report-page { padding: 22px 18px; }
+}

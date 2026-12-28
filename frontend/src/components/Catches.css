@@ -1,0 +1,53 @@
+.catches {
+  width: calc(100% - 60px);
+  max-width: 900px;
+  margin: 56px auto;
+  padding: 28px;
+  background: rgba(250, 248, 245, 0.96);
+  border-radius: 18px;
+}
+
+.catches h2 {
+  margin: 0 0 24px;
+  font-size: clamp(28px, 3vw, 36px);
+  line-height: 1.1;
+}
+
+.catches-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 24px;
+}
+
+/* the double outline is only on the pictures */
+.catches img {
+  aspect-ratio: 4 / 3;
+  border: 2px solid var(--navy);
+  outline: 2px solid var(--gold);
+  outline-offset: 3px;
+  border-radius: 10px;
+}
+
+.catches h3 {
+  margin: 16px 0 0;
+  font: 400 23px var(--display);
+}
+
+.catches p {
+  margin: 4px 0 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+/* phones: one card per row */
+@media (max-width: 700px) {
+  .catches {
+    width: calc(100% - 32px);
+    margin: 40px auto;
+    padding: 20px;
+  }
+  .catches-grid {
+    grid-template-columns: 1fr;
+    gap: 28px;
+  }
+}
