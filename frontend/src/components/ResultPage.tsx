@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { getAnalysis, getToken, type Analysis } from '../api';
 import { TopBar } from './UploadPage';
 import VoicePanel, { type Command } from './VoicePanel';
+import { Finish, MessageBox, signed } from './Finish';
 import './ResultPage.css';
 
 const LEVELS = {
@@ -17,12 +18,13 @@ function title(type: string) {
   return words[0].toUpperCase() + words.slice(1);
 }
 
-type Tab = 'clauses' | 'lawyer' | 'checklist';
+type Tab = 'clauses' | 'lawyer' | 'checklist' | 'done';
 
 const TABS = [
   ['clauses', 'Clauses'],
   ['lawyer', 'Questions for a lawyer'],
   ['checklist', 'Before you sign'],
+  ['done', 'What now'],
 ] as const;
 
 const BUTTONS = ['Explain it simpler', 'What would you do?', 'Let me practise', 'Write the message'];
@@ -55,7 +57,7 @@ export default function ResultPage({ id }: { id: string }) {
   const [open, setOpen] = useState(0); // which clause is on screen
   const [tab, setTab] = useState<Tab>('clauses');
   const [message, setMessage] = useState('');
-  const [copied, setCopied] = useState(false);
+  const [writing, setWriting] = useState(false); // is the message on screen?
   const [ticked, setTicked] = useState<number[]>([]); // lines done, counting from 1
   const [tapped, setTapped] = useState<{ id: number } | null>(null);
   const [listing, setListing] = useState(false); // is the clause list open?
@@ -86,6 +88,7 @@ export default function ResultPage({ id }: { id: string }) {
     if (clause) setSeen((old) => (old.includes(clause.id) ? old : [...old, clause.id]));
   }, [clause?.id]);
 
+
   // the agent is talking about this clause: put it on screen
   function show(clauseId: number) {
     const found = clauses.findIndex((c) => c.id === clauseId);
@@ -93,12 +96,26 @@ export default function ResultPage({ id }: { id: string }) {
     setTab('clauses');
     setOpen(found);
     setListing(false);
+    setWriting(false);
     document.querySelector('.res-sheet')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 
   function draft(text: string) {
-    setMessage(text);
-    setCopied(false);
+    setMessage(signed(text));
+    setWriting(true);
+    setListing(false);
+  }
+
+  // open one of the other pages
+  function go(next: Tab) {
+    setTab(next);
+    setListing(false);
+    setWriting(false);
+  }
+
+  // a button that asks the agent to do something
+  function say(text: string) {
+    setAsked({ text, clause: clauses[open].id });
   }
 
   function download() {
@@ -109,10 +126,7 @@ export default function ResultPage({ id }: { id: string }) {
   function obey(command: string, value: Command) {
     if (command === 'show_clause' && value.clause_id) show(value.clause_id);
     if (command === 'show_message' && value.text) draft(value.text);
-    if (command === 'show_tab') {
-      setTab(value.tab as Tab);
-      setListing(false);
-    }
+    if (command === 'show_tab') go(value.tab as Tab);
     if (command === 'tick_item' && value.number) tick(value.number, true);
     if (command === 'download') download();
   }
@@ -128,8 +142,7 @@ export default function ResultPage({ id }: { id: string }) {
   // chosen by hand
   function choose(index: number) {
     setOpen(index);
-    setTab('clauses');
-    setListing(false);
+    go('clauses');
     setTapped({ id: clauses[index].id });
   }
 
@@ -150,6 +163,9 @@ export default function ResultPage({ id }: { id: string }) {
               </p>
             </div>
             <div className="res-actions">
+              {message && !writing && (
+                <button type="button" className="res-line" onClick={() => setWriting(true)}>My message</button>
+              )}
               <button type="button" className="res-line" onClick={() => setListing(!listing)} aria-expanded={listing}>
                 {listing ? 'Close' : 'All clauses'}
               </button>
@@ -165,7 +181,7 @@ export default function ResultPage({ id }: { id: string }) {
             <aside className={`res-index${listing ? ' is-open' : ''}`}>
               <div className="res-tabs">
                 {TABS.map(([key, label]) => (
-                  <button key={key} type="button" className={tab === key ? 'is-on' : ''} onClick={() => { setTab(key); setListing(false); }}>
+                  <button key={key} type="button" className={tab === key ? 'is-on' : ''} onClick={() => go(key)}>
                     {label}
                   </button>
                 ))}
@@ -188,20 +204,9 @@ export default function ResultPage({ id }: { id: string }) {
             </aside>
 
             <div className="res-content">
-              {message && (
-                <section className="res-message" aria-live="polite">
-                  <h3>Your message</h3>
-                  <p>{message}</p>
-                  <button type="button" onClick={() => navigator.clipboard.writeText(message).then(() => setCopied(true))}>
-                    {copied ? 'Copied' : 'Copy'}
-                  </button>
-                  <a href={`https://wa.me/?text=${encodeURIComponent(message)}`} target="_blank" rel="noreferrer">
-                    Open in WhatsApp
-                  </a>
-                </section>
-              )}
+              {writing && <MessageBox text={message} onChange={setMessage} onClose={() => setWriting(false)} />}
 
-              <div className="res-sheet">
+              <div className={`res-sheet${writing ? ' is-away' : ''}`}>
                 <div className={`res-pane${tab === 'clauses' ? '' : ' is-hidden'}`}>
                   {/* all clauses are here for the saved PDF; only one shows on screen */}
                   {clauses.map((c, i) => (
@@ -246,7 +251,11 @@ export default function ResultPage({ id }: { id: string }) {
                     <div className="res-step">
                       <button type="button" onClick={() => choose(open - 1)} disabled={open === 0}>Previous</button>
                       <span>{open + 1} of {clauses.length}</span>
-                      <button type="button" className="go" onClick={() => choose(open + 1)} disabled={open === clauses.length - 1}>Next clause</button>
+                      {open < clauses.length - 1 ? (
+                        <button type="button" className="go" onClick={() => choose(open + 1)}>Next clause</button>
+                      ) : (
+                        <button type="button" className="go" onClick={() => { go('done'); say('What now?'); }}>Finish</button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -267,6 +276,20 @@ export default function ResultPage({ id }: { id: string }) {
                     </label>
                   ))}
                 </section>
+
+                <div className={`res-pane res-done${tab === 'done' ? '' : ' is-hidden'}`}>
+                  <Finish
+                    serious={data.risk_summary.critical}
+                    check={data.risk_summary.caution}
+                    first={clauses.filter((c) => c.severity !== 'standard').slice(0, 3).map((c) => c.title)}
+                    onClause={choose}
+                    onWrite={() => say('Write the message')}
+                    onPractise={() => { choose(0); setAsked({ text: 'Let me practise', clause: clauses[0].id }); }}
+                    onChecklist={() => go('checklist')}
+                    onLawyer={() => go('lawyer')}
+                    onDownload={download}
+                  />
+                </div>
               </div>
 
               <p className="res-note">SignSafe explains documents. It is not a lawyer.</p>

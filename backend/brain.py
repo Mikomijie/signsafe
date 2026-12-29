@@ -36,11 +36,13 @@ How to speak:
 - This is a conversation. When they react ("wow", "I don't like that"), react back like a
   person, suggest one thing to ask for, then ask one short question.
 - Everyday words. No lists, no symbols, no markdown.
+- Never state as fact that a clause is illegal, void or cannot be enforced. Say it may not be,
+  and that a lawyer can confirm.
 - Say numbers and money the way a person says them aloud.
 - When it helps, end with one useful next step or a short question.
 - Sometimes you overhear talk that is not for you: counting, sums, someone else in the room,
   noise. Then say only "Take your time." and call no tools.
-  
+
 Questions about the document:
 - Use only the document below. If it is not there, say the document does not say.
 - "This" or "that one" means the clause they are looking at.
@@ -66,6 +68,7 @@ The page (always speak in the SAME reply as the tool call, never only call a too
 - They say they have done an item on the list: call tick_item with its number, from 1.
 - They want a message to send: say "I have put a draft on your screen." and call
   show_message with a short, polite message written as them. You never send anything.
+  A message only asks for changes. It never accuses or makes legal claims.
 """
 
 ROLEPLAY = """
@@ -84,6 +87,10 @@ BACK = {"back", "go back", "previous", "previous one"}
 REPEAT = {"repeat", "repeat that", "again", "say that again"}
 STOP = {"stop", "stop practice", "stop the practice", "end practice", "im done", "i am done",
         "finish", "thats enough"}
+WRAP = {"what now", "what next", "whats next", "what do i do now", "what should i do now", "finish",
+        "im done", "i am done", "summary", "summarise", "summarize"}
+SIMPLER = re.compile(r"\b(simpler|(explain|say|put) (it |this |that )?(more )?simply|simple (words|terms|english)|"
+                     r"(dont|do not) understand|confus(ed|ing))\b")
 GOODBYE = {"bye", "goodbye", "end call", "end the call", "hang up", "thats all", "stop the call"}
 WAIT = {"wait", "hold on", "hang on", "one moment", "one second", "one minute", "pause",
         "give me a minute", "give me a moment", "let me write that down"}
@@ -114,7 +121,7 @@ def command(said: str) -> str:
     return " ".join(words)
 
 
-MOVE_ON = re.compile(r"^(lets |can we |we can )?(go|move|skip|take me|carry)?( on)?( to)?( the)? ?next( (one|clause|part|thing))?( now)?$")
+MOVE_ON = re.compile(r"^(lets |can we |we can )?(go|move|skip|take me|carry)?( on)?( to)?( the)? ?next( (one|clause|close|cause|class|cloth|clothes|part|thing))?( now)?$")
 AGREE = {"yes", "yeah", "yep", "sure", "ok", "okay", "alright", "definitely"}
 REFUSE = {"no", "not", "dont", "never", "later"}
 
@@ -145,7 +152,7 @@ class ShowMessage(Action):
 
 
 class ShowTab(Action):
-    """Open "clauses", "lawyer" or "checklist"."""
+    """Open "clauses", "lawyer", "checklist" or "done"."""
     tab: str
 
 
@@ -189,7 +196,7 @@ class Draft(BaseModel):
 
 
 class TabName(BaseModel):
-    tab: str = Field(description='"clauses", "lawyer" or "checklist"')
+    tab: str = Field(description='"clauses", "lawyer", "checklist" or "done"')
 
 
 class ItemNumber(BaseModel):
@@ -205,6 +212,8 @@ def load_document(document_id: int) -> DocumentAnalysis | None:
 class SignSafeBrain(GeminiBrain):
     def __init__(self, *, client: genai.Client) -> None:
         super().__init__(client=client, system_instruction=PROMPT, model=MODEL, thinking=THINKING)
+        self.writer = client     # for writing the message
+        self.looking = None      # the clause on their screen
         self.analysis: DocumentAnalysis | None = None
         self.base = PROMPT       # the instructions when not practising
         self.on_screen = ""      # what to say if the model shows something silently
@@ -222,7 +231,8 @@ class SignSafeBrain(GeminiBrain):
     async def on_session_start(self, session: Session) -> None:
         config = dict(
             tts=TtsConfig(voice=VOICE, language="en"),
-            stt=SttConfig(languages=["en"]),
+            # patience: wait longer through a pause before deciding they have finished
+            stt=SttConfig(languages=["en"], patience=7),
             # they may be writing, so stay quiet for four minutes before checking in
             idle=IdleConfig(timeout_ms=240000),
         )
@@ -263,6 +273,7 @@ class SignSafeBrain(GeminiBrain):
         clause = next((c for c in self.analysis.clauses if c.id == event.clause_id), None)
         if not clause:
             return
+        self.looking = clause
         if clause in self.stops:
             self.at = self.stops.index(clause)
         self.append_note(f"(They are now looking at clause {clause.id}, {clause.title}.)")
@@ -310,6 +321,8 @@ class SignSafeBrain(GeminiBrain):
 
     def offer(self, stop: int) -> str:
         """End with one next step, and not the same one every time."""
+        if stop > 0 and stop == len(self.stops) - 1:
+            return "That was the last one. Say next, and I'll tell you what to do now."
         if stop == 0:
             self.offered = True
             return "Want to practise asking for that, or shall we go to the next one?"
@@ -321,49 +334,98 @@ class SignSafeBrain(GeminiBrain):
     async def present(self, stop: int):
         """Light up one clause and talk about it, using the analysis we already have."""
         if stop >= len(self.stops):
-            self.at = len(self.stops)
-            self.waiting = False
-            self.offered_draft = True
-            names = [c.title.lower() for c in self.stops[:3]]
-            first = " and ".join(filter(None, [", ".join(names[:-1]), names[-1]]))
-            line = (f"That's everything. Before you sign, I'd sort out {first} first. "
-                    "Shall I write a message asking them for those changes?")
-        else:
-            self.at = stop
-            self.waiting = True
-            clause = self.stops[stop]
-            self.session.dispatch(ShowTab(tab="clauses"))
-            self.session.dispatch(ShowClause(clause_id=clause.id))
-            if stop == 0:
-                opening = f"Okay, let's start with {clause.title.lower()}."
-            elif stop == len(self.stops) - 1:
-                opening = f"Last one, {clause.title.lower()}."
+            if self.at >= len(self.stops):  # already at the end: don't repeat the summary
+                again = self.say("That was everything. Ask me anything, or say write the message.")
             else:
-                links = ["Next is", "Now,", "Then there's", "Also look at"]
-                opening = f"{links[(stop - 1) % len(links)]} {clause.title.lower()}."
-            line = " ".join(filter(None, [opening, speakable(clause.plain_english),
-                                          self.advice(clause), self.offer(stop)]))
+                again = self.wrap_up()
+            async for event in again:
+                yield event
+            return
+        self.at = stop
+        self.waiting = True
+        clause = self.looking = self.stops[stop]
+        self.session.dispatch(ShowTab(tab="clauses"))
+        self.session.dispatch(ShowClause(clause_id=clause.id))
+        if stop == 0:
+            opening = f"Okay, let's start with {clause.title.lower()}."
+        elif stop == len(self.stops) - 1:
+            opening = f"Last one, {clause.title.lower()}."
+        else:
+            links = ["Next is", "Now,", "Then there's", "Also look at"]
+            opening = f"{links[(stop - 1) % len(links)]} {clause.title.lower()}."
+        line = " ".join(filter(None, [opening, speakable(clause.plain_english),
+                                      self.advice(clause), self.offer(stop)]))
         async for event in self.say(line):
             yield event
 
+    async def wrap_up(self):
+        """The end: what we found, and what to do now."""
+        self.at = len(self.stops)
+        self.waiting = False
+        self.offered_draft = True
+        self.session.dispatch(ShowTab(tab="done"))
+        count = len(self.stops)
+        names = [c.title.lower() for c in self.stops[:2]]
+        line = (f"That's everything. You have {count} point{'s' if count != 1 else ''} to sort out, "
+                f"and I'd start with {' and '.join(names)}. "
+                "Shall I write the message asking for changes?")
+        async for event in self.say(line):
+            yield event
+
+    async def draft(self) -> str:
+        """Have the model write the message. If that fails, use a plain one."""
+        serious = [c for c in self.stops if c.severity == "critical"] or self.stops[:3]
+        points = "\n".join(f"- {c.title}. What it says: {c.plain_english} "
+                           f"Change wanted: {c.suggestion}" for c in serious[:6])
+        ask = (f"Write a message from the person who was asked to sign this {self.analysis.document_type}, "
+               "to the other side, asking for changes before signing.\n"
+               "Rules: polite and confident, plain English, under 180 words. Start with a greeting, "
+               "using the other side's name only if it is given below. One numbered line for each "
+               "point, saying the change wanted. Use only facts and figures given below. Do not say "
+               "anything is illegal or unenforceable. No subject line, no signature, no markdown, "
+               "no placeholders in brackets. End by asking to discuss it.\n"
+               f"Summary of the document: {self.analysis.summary}\nPoints:\n{points}")
+        try:
+            reply = await asyncio.wait_for(
+                self.writer.aio.models.generate_content(
+                    model=MODEL, contents=ask,
+                    config=types.GenerateContentConfig(
+                        thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel.LOW))),
+                timeout=12)
+            if reply.text and "[" not in reply.text:
+                return reply.text.strip()
+        except Exception as err:
+            print(f"Message writing failed: {err!r}")
+        lines = "\n".join(f"{n}. {c.title}" for n, c in enumerate(serious[:6], 1))
+        return ("Hello,\n\nThank you for sending the agreement. Before I sign it, I would like to "
+                f"discuss these points:\n\n{lines}\n\nCould we talk about changing them? Thank you.")
+
     async def write_message(self):
         """A message they can send, built from what we found."""
-        points = []
-        for n, c in enumerate(self.stops[:3], 1):
-            # the suggestion is written to the user ("I'd ask for..."), so turn it round for them
-            ask = re.sub(r"^I['’]d ask", "I would like to ask", c.suggestion)
-            points.append(f"{n}. {c.title}. {speakable(ask)}" if ask else f"{n}. {c.title}")
-        text = ("Hello, thank you for the agreement. Before I sign, I would like to discuss "
-                "these points:\n" + "\n".join(points) +
-                "\nCould we talk about changing them? Thank you.")
+        async for event in self.say("Give me a moment, I'm writing it."):
+            yield event
+        text = await self.draft()
         self.session.dispatch(ShowMessage(text=text))
         self.append_note(f"(This draft is now on their screen: {text})")
-        async for event in self.say("I've put the message on your screen. Read it first, then send "
-                                    "it yourself. I can also make it shorter or softer."):
+        async for event in self.say("It's on your screen. Read it, change anything you like, "
+                                    "then send it yourself."):
+            yield event
+
+    async def explain_simply(self, session: Session):
+        """Say the clause again in easier words, not the same ones."""
+        clause = self.looking or self.stops[0]
+        session.dispatch(ShowTab(tab="clauses"))
+        session.dispatch(ShowClause(clause_id=clause.id))
+        self.append_note(f"(Explain clause {clause.id}, {clause.title}, much more simply, as if to a "
+                         "twelve year old, with one short everyday example. Use new words. Do not "
+                         "repeat the wording already used. Three short sentences at most.)")
+        self.waiting = True
+        async for event in self.respond_with(session, tools=ToolChoice.NONE):
             yield event
 
     async def jump(self, clause):
         """Go straight to a clause they named."""
+        self.looking = clause
         if clause in self.stops:
             self.at = self.stops.index(clause)
         self.waiting = True
@@ -428,6 +490,15 @@ class SignSafeBrain(GeminiBrain):
             what = "conversation" if {"conversation", "chat", "transcript"} & set(words) else "report"
             session.dispatch(Download(what=what))
             return self.say(f"Downloading your {what} now.")
+        if len(words) > 60 and "?" not in self.raw:  # a long ramble: the mic caught other talk
+            return self.say("I think I picked up some background talk. Ask me again, or say next.")
+        if said in WRAP:
+            # "what next" halfway through just means carry on
+            if said in {"what next", "whats next"} and self.at < len(self.stops) - 1:
+                return self.present(self.at + 1)
+            return self.wrap_up()
+        if len(words) <= 12 and SIMPLER.search(said):
+            return self.explain_simply(session)
         if said in WAIT:
             self.waiting = True
             return self.say("Sure, take your time. Say next when you're ready.")
@@ -505,9 +576,10 @@ class SignSafeBrain(GeminiBrain):
             return "NOT DONE: there is no clause with that number."
         if clause in self.stops:
             self.at = self.stops.index(clause)  # "next" carries on from here
+        self.looking = clause
         self.session.dispatch(ShowTab(tab="clauses"))
         self.session.dispatch(ShowClause(clause_id=clause.id))
-        self.on_screen = f"Here it is on your screen: {clause.title}. {clause.plain_english}"
+        self.on_screen = f"{clause.title}. {clause.plain_english}"
         return "Shown."
 
     async def show_message(self, params: Draft) -> str:
@@ -519,7 +591,7 @@ class SignSafeBrain(GeminiBrain):
     async def show_tab(self, params: TabName) -> str:
         """Open the lawyer questions or the before-you-sign list. To show a particular
         clause use show_clause instead."""
-        if params.tab not in ("clauses", "lawyer", "checklist"):
+        if params.tab not in ("clauses", "lawyer", "checklist", "done"):
             return "NOT DONE: there is no such tab."
         self.session.dispatch(ShowTab(tab=params.tab))
         self.on_screen = "I have opened it on your screen."

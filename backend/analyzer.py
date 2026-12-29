@@ -52,6 +52,7 @@ Keep the reply short enough to finish:
 - "plain_english": at most 2 short sentences
 - At most 2 red_flags and 2 questions per clause
 - At most 6 checklist items and 6 glossary terms
+- Never state as fact that something is illegal or unenforceable. Write "may be", not "is"
 
 Respond ONLY with valid JSON matching this exact structure:
 {
