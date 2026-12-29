@@ -23,6 +23,7 @@ class Clause(BaseModel):
     severity: Severity                # how risky is this clause
     red_flags: list[str] = []         # specific concerns
     questions_for_lawyer: list[str] = []  # what to ask a professional
+    suggestion: str = ""              # what to ask the other side to change
 
 
 class RiskSummary(BaseModel):

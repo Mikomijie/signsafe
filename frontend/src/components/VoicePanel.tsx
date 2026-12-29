@@ -8,11 +8,16 @@ type Line = { who: 'You' | 'SignSafe'; text: string };
 
 type Props = {
   id: string;
-  onClause: (clauseId: number) => void;
-  onMessage: (text: string) => void;
+  tapped: { id: number } | null; // a clause the person chose by hand
+  asked: { text: string; clause: number } | null; // a button they tapped
+  onCommand: (command: string, data: Command) => void;
+  onSpoken: (words: string) => void; // what the agent is saying; empty when it stops
+  onPractice: (on: boolean) => void;
 };
 
-export default function VoicePanel({ id, onClause, onMessage }: Props) {
+export type Command = { clause_id?: number; text?: string; tab?: string; number?: number; what?: string };
+
+export default function VoicePanel({ id, tapped, asked, onCommand, onSpoken, onPractice }: Props) {
   const [state, setState] = useState<'idle' | 'connecting' | 'live'>('idle');
   const [lines, setLines] = useState<Line[]>([]);
   const [typed, setTyped] = useState('');
@@ -21,9 +26,16 @@ export default function VoicePanel({ id, onClause, onMessage }: Props) {
   const call = useRef<PipecatClient | null>(null);
   const speaker = useRef<HTMLAudioElement>(null);
   const log = useRef<HTMLDivElement>(null);
+  const said = useRef<Line[]>([]); // the latest words, for the call's own handlers
+  const leaving = useRef<'' | 'end' | 'new'>(''); // what to do after the goodbye
+  const [practising, setPractising] = useState(false);
+  const [talking, setTalking] = useState(false); // is the agent speaking?
+  const [expanded, setExpanded] = useState(false); // phones: is the conversation open?
+  const pending = useRef<Props['asked']>(null); // tapped before the call was ready
 
   // keep the newest words in view
   useEffect(() => {
+    said.current = lines;
     log.current?.scrollTo({ top: log.current.scrollHeight });
   }, [lines]);
 
@@ -38,7 +50,7 @@ export default function VoicePanel({ id, onClause, onMessage }: Props) {
   }
 
   function save() {
-    const text = lines.map((l) => `${l.who}: ${l.text}`).join('\n\n');
+    const text = said.current.map((l) => `${l.who}: ${l.text}`).join('\n\n');
     const link = document.createElement('a');
     link.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
     link.download = 'SignSafe conversation.txt';
@@ -49,7 +61,56 @@ export default function VoicePanel({ id, onClause, onMessage }: Props) {
   // hang up if the person leaves the page
   useEffect(() => () => { call.current?.disconnect(); call.current = null; }, []);
 
+  // tell the agent what they tapped, so "this one" makes sense to it
+  useEffect(() => {
+    if (tapped && call.current?.state === 'ready') {
+      call.current.sendUIEvent('clause_opened', { clause_id: tapped.id });
+    }
+  }, [tapped]);
+
+  useEffect(() => { onPractice(practising); }, [practising]);
+
+  // say a tapped button to the agent, as if they had spoken it
+  async function deliver(ask: NonNullable<Props['asked']>) {
+    if (!call.current) return;
+    call.current.sendUIEvent('clause_opened', { clause_id: ask.clause });
+    add('You', ask.text);
+    await call.current.sendText(ask.text);
+  }
+
+  // a button works even before the call has started
+  useEffect(() => {
+    if (!asked) return;
+    if (call.current?.state === 'ready') {
+      deliver(asked);
+    } else {
+      pending.current = asked;
+      if (!call.current) start();
+    }
+  }, [asked]);
+
+  // arriving straight from the upload: start the call without another click
+  useEffect(() => {
+    if (sessionStorage.getItem('signsafe_autocall') !== id) return;
+    const timer = setTimeout(() => {
+      sessionStorage.removeItem('signsafe_autocall');
+      start();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [id]);
+
+  // hang up or move on, once the agent has finished speaking
+  function leave() {
+    const next = leaving.current;
+    if (!next) return;
+    leaving.current = '';
+    end();
+    if (next === 'new') window.location.hash = '#upload';
+  }
+
   function reset() {
+    setPractising(false);
+    setTalking(false);
     call.current = null;
     setState('idle');
     setMuted(false);
@@ -58,6 +119,9 @@ export default function VoicePanel({ id, onClause, onMessage }: Props) {
   async function start() {
     setError('');
     setLines([]);
+    said.current = [];
+    leaving.current = '';
+    call.current?.disconnect(); // never two calls at once
     setState('connecting');
     // lets Voqalize retry the sound if a phone browser blocks it
     const mediaManager = new VoqalizeMediaManager();
@@ -74,15 +138,28 @@ export default function VoicePanel({ id, onClause, onMessage }: Props) {
           }
         },
         // the words, as they are said
-        onBotTtsText: (data) => add('SignSafe', data.text),
+        onBotTtsText: (data) => {
+          add('SignSafe', data.text);
+          onSpoken(data.text);
+        },
         onUserTranscript: (data) => {
           if (data.final) add('You', data.text);
         },
         // what the agent wants shown on screen
         onUICommand: ({ command, payload }) => {
-          const data = payload as { clause_id?: number; text?: string };
-          if (command === 'show_clause' && data.clause_id) onClause(data.clause_id);
-          if (command === 'show_message' && data.text) onMessage(data.text);
+          const data = (payload ?? {}) as Command & { on?: boolean };
+          if (command === 'practice') setPractising(Boolean(data.on));
+          else if (command === 'download' && data.what === 'conversation') save();
+          else if (command === 'end_call' || command === 'new_document') {
+            leaving.current = command === 'end_call' ? 'end' : 'new';
+            setTimeout(leave, 8000); // in case we never hear it stop
+          } else onCommand(command, data);
+        },
+        onBotStartedSpeaking: () => setTalking(true),
+        onBotStoppedSpeaking: () => {
+          setTalking(false);
+          onSpoken('');
+          if (leaving.current) setTimeout(leave, 600);
         },
         onDeviceError: () => setError('Allow the microphone, or type your question instead.'),
         onDisconnected: () => { if (call.current === client) reset(); },
@@ -94,10 +171,15 @@ export default function VoicePanel({ id, onClause, onMessage }: Props) {
       const params = await startCall(id);
       params.webrtc_request_params.headers = new Headers(params.webrtc_request_params.headers);
       await client.connect(params);
-      if (call.current === client) setState('live');
+      if (call.current === client) {
+        setState('live');
+        if (pending.current) await deliver(pending.current);
+        pending.current = null;
+      }
     } catch (err) {
       console.error(err);
       client.disconnect();
+      pending.current = null;
       if (call.current === client) {
         reset();
         setError(err instanceof Error ? err.message : 'Could not start the call.');
@@ -124,53 +206,68 @@ export default function VoicePanel({ id, onClause, onMessage }: Props) {
     await call.current.sendText(words);
   }
 
+  const status = state === 'connecting' ? 'Calling' : state === 'idle' ? '' : talking ? 'Speaking' : 'Listening';
+  const latest = [...lines].reverse().find((l) => l.who === 'SignSafe')?.text;
+
   return (
-    <aside className={`voice is-${state}`}>
-      <h2>Talk it through</h2>
-      <div className="voice-bars" aria-hidden="true">
-        {[0, 1, 2, 3, 4, 5, 6].map((n) => <i key={n} />)}
+    <aside className={`voice is-${state}${talking ? ' is-talking' : ''}${expanded ? ' is-expanded' : ''}`}>
+      <header>
+        <h2>Your adviser</h2>
+        {status && (
+          <span className="voice-status">
+            <svg width="36" height="16" viewBox="0 0 36 16" aria-hidden="true">
+              <path d="M2 6v4" /><path d="M8 3v10" /><path d="M14 1v14" /><path d="M20 4v8" /><path d="M26 2v12" /><path d="M32 6v4" />
+            </svg>
+            {status}
+          </span>
+        )}
+      </header>
+
+      {practising && <p className="voice-practice">Practice: you are talking to the other side. Say stop to finish.</p>}
+      {state === 'live' && latest && <p className="voice-latest">{latest}</p>}
+
+      <div className="voice-log" ref={log} aria-live="polite">
+        {lines.length === 0 && (
+          <p className="voice-empty">
+            {state === 'live' ? 'Listening. Speak or type.' : state === 'connecting' ? 'Calling SignSafe…' : 'Ask about anything in your document.'}
+          </p>
+        )}
+        {lines.map((l, i) => (
+          <p key={i}>
+            <b className={l.who === 'You' ? 'mine' : ''}>{l.who}</b>
+            {l.text}
+          </p>
+        ))}
+        {lines.length > 0 && (
+          <button type="button" className="voice-save" onClick={save}>Download conversation</button>
+        )}
       </div>
-      {state !== 'live' && lines.length === 0 && (
-        <p className="voice-caption">
-          {state === 'connecting' ? 'Calling SignSafe…' : 'Ask about anything in your document.'}
-        </p>
-      )}
 
-      {(lines.length > 0 || state === 'live') && (
-        <div className="voice-log" ref={log} aria-live="polite">
-          {lines.length === 0 && <p>Listening. Speak or type.</p>}
-          {lines.map((l, i) => (
-            <p key={i} className={l.who === 'You' ? 'mine' : ''}>
-              <b>{l.who}</b>
-              {l.text}
-            </p>
-          ))}
-        </div>
-      )}
-
-      {lines.length > 0 && (
-        <button type="button" className="voice-save" onClick={save}>Download conversation</button>
-      )}
-
-      {error && <p className="voice-error" role="alert">{error}</p>}
-
-      {state === 'idle' ? (
-        <button type="button" className="btn btn-gold" onClick={start}>Start talking</button>
-      ) : (
+      <div className="voice-foot">
+        {error && <p className="voice-error" role="alert">{error}</p>}
+        {state === 'live' && (
+          <>
+            <p className="voice-hint">Say "next", "let me practise" or "write the message".</p>
+            <form onSubmit={send}>
+              <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Or type your question" aria-label="Type your question" />
+              <button type="submit">Send</button>
+            </form>
+          </>
+        )}
         <div className="voice-row">
-          {state === 'live' && (
-            <button type="button" className="voice-quiet" onClick={mute}>{muted ? 'Unmute' : 'Mute'}</button>
+          {state === 'idle' ? (
+            <button type="button" className="voice-gold" onClick={start}>Start talking</button>
+          ) : (
+            <>
+              {state === 'live' && <button type="button" onClick={mute}>{muted ? 'Unmute' : 'Mute'}</button>}
+              <button type="button" className="voice-open" onClick={() => setExpanded(!expanded)}>
+                {expanded ? 'Hide' : 'Conversation'}
+              </button>
+              <button type="button" className="voice-gold" onClick={end}>End call</button>
+            </>
           )}
-          <button type="button" className="btn btn-gold" onClick={end}>End call</button>
         </div>
-      )}
-
-      {state === 'live' && (
-        <form onSubmit={send}>
-          <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Or type your question" aria-label="Type your question" />
-          <button type="submit" className="voice-quiet">Send</button>
-        </form>
-      )}
+      </div>
 
       <audio ref={speaker} autoPlay />
     </aside>

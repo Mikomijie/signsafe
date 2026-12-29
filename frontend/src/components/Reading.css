@@ -1,0 +1,50 @@
+.rd {
+  padding: 32px 20px 24px;
+  background: #fff;
+  border: 1.5px solid var(--gold);
+  border-radius: 14px;
+}
+
+/* a ring that spins around the page */
+.rd-ring {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 148px;
+  height: 148px;
+  margin: 0 auto 18px;
+}
+.rd-ring::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 4px solid #efe7d8;
+  border-top-color: var(--gold);
+  animation: rd-spin 1.1s linear infinite;
+}
+.rd-ring svg { width: 62px; }
+.rd-scan { animation: rd-scan 1.8s ease-in-out infinite alternate; }
+
+.rd-step { font: 400 1.4rem var(--display); animation: rd-in 0.5s ease; }
+.rd-name { margin-top: 4px; font-size: 0.8rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.rd-bar { height: 6px; margin: 18px 0 10px; border-radius: 6px; background: #efe7d8; overflow: hidden; }
+.rd-bar span {
+  display: block;
+  width: 40%;
+  height: 100%;
+  border-radius: 6px;
+  background: var(--gold);
+  animation: rd-slide 1.6s ease-in-out infinite;
+}
+.rd-time { font-size: 0.75rem; color: var(--muted); }
+
+@keyframes rd-spin { to { transform: rotate(360deg); } }
+@keyframes rd-scan { to { transform: translateY(48px); } }
+@keyframes rd-in { from { opacity: 0; transform: translateY(6px); } }
+@keyframes rd-slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .rd-ring::before, .rd-scan, .rd-bar span, .rd-step { animation: none; }
+}

@@ -1,9 +1,14 @@
-"""Document analysis pipeline: PDF → extract text → send to OpenRouter → structured clauses."""
+"""Document analysis pipeline: PDF → extract text → send to Gemini → structured clauses."""
+import asyncio
 import httpx
 import json
+import os
+import time
 import uuid
+from google import genai
+from google.genai import types
 from PyPDF2 import PdfReader
-from config import OPENROUTER_API_KEY, OPENROUTER_API_URL, OPENROUTER_MODEL
+from config import GOOGLE_API_KEY, OPENROUTER_API_KEY, OPENROUTER_API_URL, OPENROUTER_MODEL
 from models import (
     DocumentAnalysis, Clause, RiskSummary,
     ChecklistItem, GlossaryEntry, Severity
@@ -60,7 +65,8 @@ Respond ONLY with valid JSON matching this exact structure:
       "plain_english": "What this actually means in simple language anyone can understand",
       "severity": "critical | caution | standard",
       "red_flags": ["Any specific concerns about this clause"],
-      "questions_for_lawyer": ["Questions the user should ask a lawyer about this"]
+      "questions_for_lawyer": ["Questions the user should ask a lawyer about this"],
+      "suggestion": "For risky or unclear clauses, one short spoken sentence on what to ask the other side to change, starting with I'd ask. Empty for standard clauses"
     }
   ],
   "checklist": [
@@ -70,6 +76,10 @@ Respond ONLY with valid JSON matching this exact structure:
     {"term": "Legal term used", "definition": "What it means in plain English"}
   ]
 }"""
+
+
+MAIN_MODEL = os.getenv("SIGNSAFE_ANALYSIS_MODEL", "gemini-3.5-flash-lite")
+BACKUP_MODEL = "gemini-3.1-flash-lite"
 
 
 async def ask_ai(text: str) -> dict:
@@ -108,6 +118,28 @@ async def ask_ai(text: str) -> dict:
     return json.loads(content[start:end + 1])
 
 
+async def ask_gemini(text: str, model: str) -> dict:
+    """Ask one Gemini model once. Much faster than the free models."""
+    client = genai.Client(api_key=GOOGLE_API_KEY)
+    response = await asyncio.wait_for(
+        client.aio.models.generate_content(
+            model=model,
+            contents=f"Analyze this document:\n\n{text}",
+            config=types.GenerateContentConfig(
+                system_instruction=SYSTEM_PROMPT,
+                response_mime_type="application/json",
+                temperature=0.1,
+                max_output_tokens=12000,
+                thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel.LOW),
+            ),
+        ),
+        timeout=45,
+    )
+    if not response.text:
+        raise ValueError("The AI sent back no text.")
+    return json.loads(response.text)
+
+
 def build_analysis(result: dict) -> DocumentAnalysis:
     """Turn the AI's JSON into our own shape."""
     clauses = []
@@ -119,7 +151,8 @@ def build_analysis(result: dict) -> DocumentAnalysis:
             plain_english=c["plain_english"],
             severity=Severity(str(c["severity"]).strip().lower()),
             red_flags=c.get("red_flags") or [],
-            questions_for_lawyer=c.get("questions_for_lawyer") or []
+            questions_for_lawyer=c.get("questions_for_lawyer") or [],
+            suggestion=c.get("suggestion") or ""
         ))
     if not clauses:
         raise ValueError("The AI found no clauses.")
@@ -145,16 +178,26 @@ def build_analysis(result: dict) -> DocumentAnalysis:
 
 
 async def analyze_document(text: str) -> DocumentAnalysis:
-    """Analyze the text. Free models sometimes fail, so try up to 3 times."""
+    """Analyze the text. Gemini first, then the free OpenRouter models as a backup."""
     # Trim very long documents so the AI responds quickly
     if len(text) > 30000:
         text = text[:30000] + "\n\n[Document truncated — showing first ~30,000 characters]"
 
+    # if one Google model is busy, try another before the slow free one
+    attempts = (
+        (MAIN_MODEL, lambda: ask_gemini(text, MAIN_MODEL)),
+        (BACKUP_MODEL, lambda: ask_gemini(text, BACKUP_MODEL)),
+        (MAIN_MODEL, lambda: ask_gemini(text, MAIN_MODEL)),
+        ("OpenRouter", lambda: asyncio.wait_for(ask_ai(text), timeout=90)),
+    )
     last_error: Exception = ValueError("No attempt made.")
-    for attempt in range(1, 4):
+    for name, ask in attempts:
+        began = time.monotonic()
         try:
-            return build_analysis(await ask_ai(text))
+            analysis = build_analysis(await ask())
+            print(f"{name} worked in {time.monotonic() - began:.0f}s", flush=True)
+            return analysis
         except Exception as err:
             last_error = err
-            print(f"Attempt {attempt} failed: {err!r}")
+            print(f"{name} failed after {time.monotonic() - began:.0f}s: {err!r}", flush=True)
     raise last_error

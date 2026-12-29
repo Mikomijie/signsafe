@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import { getAnalysis, getToken, type Analysis } from '../api';
 import { TopBar } from './UploadPage';
-import VoicePanel from './VoicePanel';
+import VoicePanel, { type Command } from './VoicePanel';
 import './ResultPage.css';
 
 const LEVELS = {
-  critical: { label: 'Risky', order: 0 },
+  critical: { label: 'Serious', order: 0 },
   caution: { label: 'To check', order: 1 },
   standard: { label: 'Fine', order: 2 },
 };
@@ -17,12 +17,53 @@ function title(type: string) {
   return words[0].toUpperCase() + words.slice(1);
 }
 
+type Tab = 'clauses' | 'lawyer' | 'checklist';
+
+const TABS = [
+  ['clauses', 'Clauses'],
+  ['lawyer', 'Questions for a lawyer'],
+  ['checklist', 'Before you sign'],
+] as const;
+
+const BUTTONS = ['Explain it simpler', 'What would you do?', 'Let me practise', 'Write the message'];
+
+// only the letters and numbers, so spoken words can be matched with written ones
+function plain(text: string) {
+  return text.toLowerCase().replace(/['’]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+// which part of the card is being read out, going by the latest words
+function reading(heard: string, meaning: string, asking: string) {
+  const words = plain(heard).split(' ');
+  const parts = { meaning: ` ${plain(meaning)} `, asking: ` ${plain(asking)} ` };
+  for (let end = words.length; end >= 3; end--) {
+    const run = ` ${words.slice(end - 3, end).join(' ')} `;
+    if (parts.meaning.includes(run)) return 'meaning';
+    if (parts.asking.includes(run)) return 'asking';
+  }
+  return '';
+}
+
+// what to ask the other side for (older saved documents have no suggestion)
+function ask(c: Analysis['clauses'][number] & { suggestion?: string }) {
+  return c.suggestion || c.questions_for_lawyer[0] || '';
+}
+
 export default function ResultPage({ id }: { id: string }) {
   const [data, setData] = useState<Analysis | null>(null);
   const [error, setError] = useState('');
-  const [lit, setLit] = useState<number | null>(null);
+  const [open, setOpen] = useState(0); // which clause is on screen
+  const [tab, setTab] = useState<Tab>('clauses');
   const [message, setMessage] = useState('');
   const [copied, setCopied] = useState(false);
+  const [ticked, setTicked] = useState<number[]>([]); // lines done, counting from 1
+  const [tapped, setTapped] = useState<{ id: number } | null>(null);
+  const [listing, setListing] = useState(false); // is the clause list open?
+  const [original, setOriginal] = useState(false); // is the legal wording open?
+  const [asked, setAsked] = useState<{ text: string; clause: number } | null>(null);
+  const [heard, setHeard] = useState(''); // the agent's latest words
+  const [practising, setPractising] = useState(false);
+  const [seen, setSeen] = useState<number[]>([]); // clauses they have been shown
 
   useEffect(() => {
     if (!getToken()) {
@@ -32,12 +73,27 @@ export default function ResultPage({ id }: { id: string }) {
     getAnalysis(id).then(setData).catch((err) => setError(err.message));
   }, [id]);
 
-  // the agent is talking about this clause: open it and bring it into view
+  // riskiest first
+  const clauses = data
+    ? [...data.clauses].sort((a, b) => LEVELS[a.severity].order - LEVELS[b.severity].order)
+    : [];
+  const questions = [...new Set(clauses.flatMap((c) => c.questions_for_lawyer))];
+  const clause = clauses[open];
+  const lit = clause && !practising ? reading(heard, clause.plain_english, ask(clause)) : '';
+
+  // count every clause that has been on screen
+  useEffect(() => {
+    if (clause) setSeen((old) => (old.includes(clause.id) ? old : [...old, clause.id]));
+  }, [clause?.id]);
+
+  // the agent is talking about this clause: put it on screen
   function show(clauseId: number) {
-    setLit(clauseId);
-    const box = document.getElementById(`clause-${clauseId}`);
-    box?.setAttribute('open', '');
-    box?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const found = clauses.findIndex((c) => c.id === clauseId);
+    if (found < 0) return;
+    setTab('clauses');
+    setOpen(found);
+    setListing(false);
+    document.querySelector('.res-sheet')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 
   function draft(text: string) {
@@ -46,105 +102,189 @@ export default function ResultPage({ id }: { id: string }) {
   }
 
   function download() {
-    // open every clause so the saved copy has everything
-    document.querySelectorAll('.res details').forEach((d) => d.setAttribute('open', ''));
-    window.print(); // choose "Save as PDF" in the window that opens
+    window.print(); // choose "Save as PDF"; the print styles show everything
   }
 
-  const clauses = data
-    ? [...data.clauses].sort((a, b) => LEVELS[a.severity].order - LEVELS[b.severity].order)
-    : [];
-  const questions = [...new Set(clauses.flatMap((c) => c.questions_for_lawyer))];
+  // what the agent asks the page to do
+  function obey(command: string, value: Command) {
+    if (command === 'show_clause' && value.clause_id) show(value.clause_id);
+    if (command === 'show_message' && value.text) draft(value.text);
+    if (command === 'show_tab') {
+      setTab(value.tab as Tab);
+      setListing(false);
+    }
+    if (command === 'tick_item' && value.number) tick(value.number, true);
+    if (command === 'download') download();
+  }
+
+  function listen(words: string) {
+    setHeard((old) => (words ? `${old} ${words}`.trim().split(/\s+/).slice(-8).join(' ') : ''));
+  }
+
+  function tick(number: number, done: boolean) {
+    setTicked((old) => (done ? [...new Set([...old, number])] : old.filter((n) => n !== number)));
+  }
+
+  // chosen by hand
+  function choose(index: number) {
+    setOpen(index);
+    setTab('clauses');
+    setListing(false);
+    setTapped({ id: clauses[index].id });
+  }
 
   return (
     <div className="up res">
       <TopBar />
 
-      <main className="res-main">
-        <a href="#upload" className="res-back">Check another document</a>
+      {error && <p className="res-status up-error" role="alert">{error}</p>}
+      {!data && !error && <p className="res-status">Opening your results…</p>}
 
-        {error && <p className="up-error" role="alert">{error}</p>}
-        {!data && !error && <p>Opening your results…</p>}
+      {data && (
+        <main>
+          <div className="res-head">
+            <div>
+              <h1>{title(data.document_type)}</h1>
+              <p>
+                {data.risk_summary.critical} serious and {data.risk_summary.caution} to check. You have seen {seen.length} of {clauses.length}.
+              </p>
+            </div>
+            <div className="res-actions">
+              <button type="button" className="res-line" onClick={() => setListing(!listing)} aria-expanded={listing}>
+                {listing ? 'Close' : 'All clauses'}
+              </button>
+              <button type="button" className="res-line res-save" onClick={download}>Download report</button>
+            </div>
+          </div>
 
-        {data && (
-          <>
-            <h1>{title(data.document_type)}</h1>
-            <p className="res-summary">{data.summary}</p>
+          <div className="res-progress" aria-hidden="true">
+            <span style={{ width: `${(seen.length / Math.max(clauses.length, 1)) * 100}%` }} />
+          </div>
 
-            <ul className="res-counts">
-              <li className="bad"><b>{data.risk_summary.critical}</b>risky</li>
-              <li className="warn"><b>{data.risk_summary.caution}</b>to check</li>
-              <li className="good"><b>{data.risk_summary.standard}</b>fine</li>
-            </ul>
-
-            <button type="button" className="btn btn-navy res-download" onClick={download}>
-              Download report
-            </button>
-
-            <div className="res-grid">
-              <div className="res-side">
-                <VoicePanel id={id} onClause={show} onMessage={draft} />
-              </div>
-              <div>
-                {message && (
-                  <section className="res-box res-message" aria-live="polite">
-                    <strong>Your message</strong>
-                    <p>{message}</p>
-                    <button type="button" onClick={() => navigator.clipboard.writeText(message).then(() => setCopied(true))}>
-                      {copied ? 'Copied' : 'Copy'}
-                    </button>
-                    <a href={`https://wa.me/?text=${encodeURIComponent(message)}`} target="_blank" rel="noreferrer">
-                      Open in WhatsApp
-                    </a>
-                  </section>
-                )}
-
-                <h2>Clause by clause</h2>
-                {clauses.map((c) => (
-                  <details key={c.id} id={`clause-${c.id}`} className={`res-clause ${c.severity}${lit === c.id ? ' is-lit' : ''}`} open={c.severity === 'critical'}>
-                    <summary>
-                      <span>{c.title}</span>
-                      <em>{LEVELS[c.severity].label}</em>
-                    </summary>
-                    <p>{c.plain_english}</p>
-                    {c.red_flags.length > 0 && (
-                      <ul>
-                        {c.red_flags.map((flag) => <li key={flag}>{flag}</li>)}
-                      </ul>
-                    )}
-                    <blockquote>{c.original_text}</blockquote>
-                  </details>
+          <div className="res-grid">
+            <aside className={`res-index${listing ? ' is-open' : ''}`}>
+              <div className="res-tabs">
+                {TABS.map(([key, label]) => (
+                  <button key={key} type="button" className={tab === key ? 'is-on' : ''} onClick={() => { setTab(key); setListing(false); }}>
+                    {label}
+                  </button>
                 ))}
+              </div>
+              <ol>
+                {clauses.map((c, i) => (
+                  <li key={c.id}>
+                    <button type="button" className={i === open && tab === 'clauses' ? 'is-on' : ''} onClick={() => choose(i)}>
+                      <span>{i + 1}</span>
+                      {c.title}
+                      {seen.includes(c.id) && (
+                        <svg width="14" height="14" viewBox="0 0 14 14" aria-label="Seen">
+                          <path d="M2 7.5l3.2 3.2L12 3.5" />
+                        </svg>
+                      )}
+                    </button>
+                  </li>
+                ))}
+              </ol>
+            </aside>
 
-                {questions.length > 0 && (
-                  <>
-                    <h2>Ask your lawyer</h2>
-                    <ul className="res-box">
-                      {questions.map((q) => <li key={q}>{q}</li>)}
-                    </ul>
-                  </>
-                )}
+            <div className="res-content">
+              {message && (
+                <section className="res-message" aria-live="polite">
+                  <h3>Your message</h3>
+                  <p>{message}</p>
+                  <button type="button" onClick={() => navigator.clipboard.writeText(message).then(() => setCopied(true))}>
+                    {copied ? 'Copied' : 'Copy'}
+                  </button>
+                  <a href={`https://wa.me/?text=${encodeURIComponent(message)}`} target="_blank" rel="noreferrer">
+                    Open in WhatsApp
+                  </a>
+                </section>
+              )}
 
-                {data.checklist.length > 0 && (
-                  <>
-                    <h2>Before you sign</h2>
-                    <div className="res-box">
-                      {data.checklist.map((c) => (
-                        <label key={c.item}>
-                          <input type="checkbox" />
-                          <span>{c.item}</span>
-                        </label>
+              <div className="res-sheet">
+                <div className={`res-pane${tab === 'clauses' ? '' : ' is-hidden'}`}>
+                  {/* all clauses are here for the saved PDF; only one shows on screen */}
+                  {clauses.map((c, i) => (
+                    <article key={c.id} className={`res-clause ${c.severity}${i === open ? ' is-on' : ''}`}>
+                      <h2>{c.title}</h2>
+                      <em>{LEVELS[c.severity].label}</em>
+                      <div className={`res-mean${i === open && lit === 'meaning' ? ' is-read' : ''}`}>
+                        <h3>In simple words</h3>
+                        <p className="res-plain">{c.plain_english}</p>
+                      </div>
+                      {c.severity !== 'standard' && ask(c) && (
+                        <section className={i === open && lit === 'asking' ? 'is-read' : ''}>
+                          <h3>What to ask for</h3>
+                          <p>{ask(c)}</p>
+                        </section>
+                      )}
+                      <button type="button" className="res-more" onClick={() => setOriginal(!original)}>
+                        {original ? 'Hide the legal wording' : 'See the legal wording'}
+                      </button>
+                      <section className={`res-original${original ? ' is-open' : ''}`}>
+                        <h3>As written in your document</h3>
+                        <blockquote>{c.original_text}</blockquote>
+                      </section>
+                    </article>
+                  ))}
+
+                  {clause && (
+                    <div className="res-acts">
+                      {(practising ? ['Stop practising'] : BUTTONS).map((label) => (
+                        <button
+                          key={label}
+                          type="button"
+                          onClick={() => setAsked({ text: practising ? 'Stop' : label, clause: clause.id })}
+                        >
+                          {label}
+                        </button>
                       ))}
                     </div>
-                  </>
-                )}
+                  )}
 
-                <p className="up-note">SignSafe explains documents. It is not a lawyer.</p>
+                  {clause && (
+                    <div className="res-step">
+                      <button type="button" onClick={() => choose(open - 1)} disabled={open === 0}>Previous</button>
+                      <span>{open + 1} of {clauses.length}</span>
+                      <button type="button" className="go" onClick={() => choose(open + 1)} disabled={open === clauses.length - 1}>Next clause</button>
+                    </div>
+                  )}
+                </div>
+
+                <section className={`res-pane res-list-pane${tab === 'lawyer' ? '' : ' is-hidden'}`}>
+                  <h2>Questions for a lawyer</h2>
+                  <ul>
+                    {questions.map((q) => <li key={q}>{q}</li>)}
+                  </ul>
+                </section>
+
+                <section className={`res-pane res-list-pane${tab === 'checklist' ? '' : ' is-hidden'}`}>
+                  <h2>Before you sign</h2>
+                  {data.checklist.map((c, i) => (
+                    <label key={c.item}>
+                      <input type="checkbox" checked={ticked.includes(i + 1)} onChange={(e) => tick(i + 1, e.target.checked)} />
+                      <span>{c.item}</span>
+                    </label>
+                  ))}
+                </section>
               </div>
+
+              <p className="res-note">SignSafe explains documents. It is not a lawyer.</p>
             </div>
-          </>
-        )}
-      </main>
+
+            <div className="res-side">
+              <VoicePanel
+                id={id}
+                tapped={tapped}
+                asked={asked}
+                onCommand={obey}
+                onSpoken={listen}
+                onPractice={setPractising}
+              />
+            </div>
+          </div>
+        </main>
+      )}
     </div>
   );
 }

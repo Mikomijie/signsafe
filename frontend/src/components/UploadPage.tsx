@@ -1,5 +1,6 @@
 import { useEffect, useState, type DragEvent } from 'react';
 import { checkFile, checkText, getToken, getUser, logout } from '../api';
+import Reading from './Reading';
 import './UploadPage.css';
 
 const MAX_SIZE = 10 * 1024 * 1024; // same limit as the backend
@@ -58,6 +59,7 @@ export default function UploadPage() {
     setBusy(true);
     try {
       const result = pasting ? await checkText(text) : await checkFile(file!);
+      sessionStorage.setItem('signsafe_autocall', result.analysis_id); // start talking straight away
       window.location.hash = `#result/${result.analysis_id}`;
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong.');
@@ -73,7 +75,9 @@ export default function UploadPage() {
         <h1>What are you about to sign?</h1>
         <p className="up-sub">A lease, a job offer, a loan, a deed. Add it here.</p>
 
-        {pasting ? (
+        {busy ? (
+          <Reading name={pasting ? 'Your pasted text' : file!.name} />
+        ) : pasting ? (
           <textarea
             className="up-text"
             value={text}
@@ -111,7 +115,7 @@ export default function UploadPage() {
 
         {error && <p className="up-error" role="alert">{error}</p>}
 
-        {ready && (
+        {ready && !busy && (
           <button type="button" className="btn btn-navy up-next" onClick={next} disabled={busy}>
             {busy ? 'Reading your document…' : 'Next'}
           </button>
