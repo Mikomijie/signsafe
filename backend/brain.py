@@ -122,6 +122,7 @@ def command(said: str) -> str:
 
 
 MOVE_ON = re.compile(r"^(lets |can we |we can )?(go|move|skip|take me|carry)?( on)?( to)?( the)? ?next( (one|clause|close|cause|class|cloth|clothes|part|thing))?( now)?$")
+ENDS_NEXT = re.compile(r"\b(go|move|skip)( on)? to the next( (one|clause|close|part))?( now| please)?$")
 AGREE = {"yes", "yeah", "yep", "sure", "ok", "okay", "alright", "definitely"}
 REFUSE = {"no", "not", "dont", "never", "later"}
 
@@ -522,7 +523,7 @@ class SignSafeBrain(GeminiBrain):
         moving = len(words) <= 4 and {"next", "start", "starts", "continue", "riskiest"} & set(words)
         if moving and {"start", "riskiest"} & set(words) and self.at >= len(self.stops) - 1:
             return self.present(0)  # they are at the end and want it from the top
-        if said in NEXT or moving or MOVE_ON.match(said):
+        if said in NEXT or moving or MOVE_ON.match(said) or ENDS_NEXT.search(said):
             return self.present(self.at + 1)
         if offered and agreed(self.raw):
             return self.start_practice(session)

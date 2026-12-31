@@ -24,7 +24,7 @@ export function MessageBox({ text, onChange, onClose }: BoxProps) {
   }
 
   return (
-    <section className="note">
+        <section className="my-message">
       <header>
         <h2>Your message</h2>
         <button type="button" onClick={onClose}>Close</button>

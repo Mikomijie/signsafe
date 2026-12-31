@@ -14,20 +14,22 @@
 
 /* the message takes the clause's place until it is closed */
 .res-content .res-sheet.is-away { display: none; }
-.note { flex: 1; display: flex; flex-direction: column; gap: 12px; min-height: 420px; padding: 18px 24px; background: var(--paper); border: 1px solid var(--navy); border-radius: 8px; box-shadow: inset 0 0 0 4px var(--paper), inset 0 0 0 5px var(--gold); }
-.note header, .note footer { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.note header { justify-content: space-between; }
-.note h2 { margin: 0; font: 400 1.6rem var(--display); }
-.note textarea { flex: 1; min-height: 0; padding: 14px; border: 1px solid var(--rule); border-radius: 6px; background: #fff; color: var(--navy); font: 400 1rem/1.6 var(--body); resize: none; }
-.note button, .note footer a { min-height: 40px; display: inline-flex; align-items: center; padding: 0 16px; border: 1px solid var(--navy); border-radius: 4px; background: transparent; color: var(--navy); font: 600 0.875rem var(--body); text-decoration: none; cursor: pointer; }
-.note button.go { background: var(--navy); color: #fff; }
-.note small { color: var(--muted); }
+.my-message { flex: 1; display: flex; flex-direction: column; gap: 12px; min-height: 420px; padding: 18px 24px; background: var(--paper); border: 1px solid var(--navy); border-radius: 8px; box-shadow: inset 0 0 0 4px var(--paper), inset 0 0 0 5px var(--gold); }
+.my-message header, .my-message footer { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.my-message header { justify-content: space-between; }
+.my-message h2 { margin: 0; font: 400 1.6rem var(--display); }
+.my-message textarea { flex: 1; min-height: 0; padding: 14px; border: 1px solid var(--rule); border-radius: 6px; background: #fff; color: var(--navy); font: 400 1rem/1.6 var(--body); resize: none; }
+.my-message button, .my-message footer a { min-height: 40px; display: inline-flex; align-items: center; padding: 0 16px; border: 1px solid var(--navy); border-radius: 4px; background: transparent; color: var(--navy); font: 600 0.875rem var(--body); text-decoration: none; cursor: pointer; }
+.my-message button.go { background: var(--navy); color: #fff; }
+.my-message small { color: var(--muted); }
 
 @media (min-width: 801px) {
-  .note { min-height: 0; }
+  .my-message { min-height: 0; }
 }
 
 @media print {
-  .note, .res-content .res-done { display: none; }
+  .my-message, .res-content .res-pane.res-done { display: none; }
   .res-content .res-sheet.is-away { display: block; }
+  /* without this, the clause on screen prints blank */
+  .res-content .res-clause { animation: none; }
 }
