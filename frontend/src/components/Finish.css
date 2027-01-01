@@ -31,5 +31,6 @@
   .my-message, .res-content .res-pane.res-done { display: none; }
   .res-content .res-sheet.is-away { display: block; }
   /* without this, the clause on screen prints blank */
-  .res-content .res-clause { animation: none; }
+  .res-content .res-clause.is-on { animation: none; }
+  .res .up-logo::before { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }

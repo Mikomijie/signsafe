@@ -260,7 +260,7 @@ Do not upload a document you are not allowed to share with these services.
 
 - Scanned pictures of documents cannot be read. The PDF must contain text.
 - Only about the first 30,000 characters and up to 12 clauses are analysed.
-- English only.
+- The page and the message are in English. The voice also speaks Hindi, Tamil, Kannada and Marathi.
 - Ticked checklist items are not saved after you leave the page.
 - The number of calls at the same time depends on your Voqalize plan.
 - The AI can be wrong. Check important points with a lawyer.

@@ -52,8 +52,7 @@ Keep the reply short enough to finish:
 - "plain_english": at most 2 short sentences
 - At most 2 red_flags and 2 questions per clause
 - At most 6 checklist items and 6 glossary terms
-- Never state as fact that something is illegal or unenforceable. Write "may be", not "is"
-
+- Never write that something is illegal, void or unenforceable, not even with "generally". A suggestion says only what change to ask for, with no legal reasons
 Respond ONLY with valid JSON matching this exact structure:
 {
   "document_type": "sale_deed | lease | tenancy_agreement | employment_contract | loan_agreement | power_of_attorney | partnership_deed | other",
