@@ -1,12 +1,12 @@
 """SignSafe API server."""
 import os
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
-from sqlmodel import Session, select
+from sqlmodel import Session, func, select
 
 from analyzer import analyze_document, extract_text_from_pdf
 from auth import require_login, router as auth_router
@@ -55,6 +55,16 @@ async def run_analysis(text: str) -> DocumentAnalysis:
         raise HTTPException(502, "We could not check this document. Please try again.")
 
 
+def check_limit(session: Session, user: User):
+    """Stop one person, or a crowd of new accounts, using up the AI quota."""
+    day_ago = datetime.now(timezone.utc) - timedelta(days=1)
+    recent = select(func.count()).select_from(Document).where(Document.created_at > day_ago)
+    if session.exec(recent.where(Document.user_id == user.id)).one() >= 10:
+        raise HTTPException(429, "You have reached today's limit of 10 documents.")
+    if session.exec(recent).one() >= 100:
+        raise HTTPException(429, "SignSafe is very busy today. Please try again tomorrow.")
+
+
 def save_document(session: Session, user: User, title: str, analysis: DocumentAnalysis):
     """Keep the result under the person who uploaded it."""
     session.add(Document(
@@ -79,6 +89,7 @@ async def analyze(
     session: Session = Depends(get_session),
 ):
     """Upload a PDF and get clause-by-clause analysis back."""
+    check_limit(session, user)
     name = file.filename or "document.pdf"
     if Path(name).suffix.lower() != ".pdf":
         raise HTTPException(400, "Please upload a PDF file.")
@@ -112,6 +123,7 @@ async def analyze_text(
     session: Session = Depends(get_session),
 ):
     """Analyze pasted text directly, no file upload needed."""
+    check_limit(session, user)
     text = data.text.strip()
     if len(text) < 50:
         raise HTTPException(400, "Text too short. Paste at least a few paragraphs.")

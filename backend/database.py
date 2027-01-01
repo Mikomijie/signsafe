@@ -8,7 +8,11 @@ from config import DATABASE_URL
 
 # SQLite needs this one extra setting to work with FastAPI
 connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
-engine = create_engine(DATABASE_URL, connect_args=connect_args)
+# hosted Postgres gives "postgresql://...", and we use the psycopg 3 driver for it
+url = DATABASE_URL.replace("postgres://", "postgresql://", 1).replace(
+    "postgresql://", "postgresql+psycopg://", 1)
+# pre-ping: a sleeping database drops old connections, so check before using one
+engine = create_engine(url, connect_args=connect_args, pool_pre_ping=True)
 
 
 def now() -> datetime:

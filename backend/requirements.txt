@@ -10,3 +10,4 @@ pwdlib[argon2]
 pyjwt
 voqalize-agent-sdk[gemini]==0.18.0
 google-genai
+psycopg[binary]
