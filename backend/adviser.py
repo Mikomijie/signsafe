@@ -7,7 +7,7 @@ import asyncio
 import re
 
 from google import genai
-from voqalize.sdk import RequestRejected, Session, SpeechChunk, serve
+from voqalize.sdk import Action, RequestRejected, Session, SpeechChunk, serve
 from voqalize.sdk.voice import ToolChoice
 from voqalize.sdk.wire import AckConfig, Config, LateConfig, SttConfig, TtsConfig
 
@@ -32,7 +32,7 @@ OTHER_LANGUAGE = re.compile(r"\b(yoruba|hausa|igbo|pidgin|french|spanish|arabic|
                             r"\b(another|other|change( the)?) language\b")
 NEXT_WORDS = re.compile("अगला|अगले|आगला|आगे")
 # "message likho", heard in Hindi or in English letters
-HINDI_WRITE = re.compile(r"(message|massage|मैसेज|मेसेज|संदेश|ईमेल).*(लिख|बना|\bli(kh|ko|co))|"
+HINDI_WRITE = re.compile(r"(message|massage|मैसेज|मेसेज|संदेश|ईमेल).*(लिख|बना|\bli(kh|ko|co|ku))|"
                          r"(लिख|बना).*(मैसेज|मेसेज|संदेश|ईमेल)")
 
 # "help me write a message I can send them", "draft an email"
@@ -49,6 +49,11 @@ def language_asked_for(raw: str, current: str) -> str | None:
             if len(raw.split()) <= 3 or ASKING.search(raw):
                 return name
     return None
+
+
+class SetFace(Action):
+    """The face on the page should match the voice: "emily" or "aditya"."""
+    face: str
 
 
 class Adviser(SignSafeBrain):
@@ -94,6 +99,7 @@ class Adviser(SignSafeBrain):
             print(f"Could not switch to {name}: {error}")
             return False
         self.language, self.language_name = tag, name
+        session.dispatch(SetFace(face="emily" if english else "aditya"))
         rule = "" if english else (
             f"\nSpeak only {name}, in its own script, in simple everyday words. "
             "Any message you write for them to send stays in English.")

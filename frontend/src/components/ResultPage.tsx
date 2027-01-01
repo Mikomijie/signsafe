@@ -34,16 +34,34 @@ function plain(text: string) {
   return text.toLowerCase().replace(/['’]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 }
 
-// which part of the card is being read out, going by the latest words
+// which part of the card is being read out, and how far along it the voice is
 function reading(heard: string, meaning: string, asking: string) {
   const words = plain(heard).split(' ');
-  const parts = { meaning: ` ${plain(meaning)} `, asking: ` ${plain(asking)} ` };
+  // each written word, with the place in the text where it ends
+  const index = (text: string) =>
+    [...text.matchAll(/\S+/g)].flatMap((m) =>
+      plain(m[0]).split(' ').filter(Boolean).map((word) => ({ word, upto: m.index + m[0].length })),
+    );
+  const parts = [['meaning', index(meaning)], ['asking', index(asking)]] as const;
   for (let end = words.length; end >= 3; end--) {
-    const run = ` ${words.slice(end - 3, end).join(' ')} `;
-    if (parts.meaning.includes(run)) return 'meaning';
-    if (parts.asking.includes(run)) return 'asking';
+    const run = words.slice(end - 3, end);
+    for (const [part, written] of parts) {
+      const at = written.findIndex((_, i) => run.every((word, n) => written[i + n]?.word === word));
+      if (at >= 0) return { part, upto: written[at + 2].upto };
+    }
   }
-  return '';
+  return { part: '', upto: 0 };
+}
+
+// the words already spoken are shaded
+function Spoken({ text, upto }: { text: string; upto: number }) {
+  if (!upto) return <>{text}</>;
+  return (
+    <>
+      <span className="res-said">{text.slice(0, upto)}</span>
+      {text.slice(upto)}
+    </>
+  );
 }
 
 // what to ask the other side for (older saved documents have no suggestion)
@@ -81,7 +99,7 @@ export default function ResultPage({ id }: { id: string }) {
     : [];
   const questions = [...new Set(clauses.flatMap((c) => c.questions_for_lawyer))];
   const clause = clauses[open];
-  const lit = clause && !practising ? reading(heard, clause.plain_english, ask(clause)) : '';
+  const lit = clause && !practising ? reading(heard, clause.plain_english, ask(clause)) : { part: '', upto: 0 };
 
   // count every clause that has been on screen
   useEffect(() => {
@@ -213,14 +231,18 @@ export default function ResultPage({ id }: { id: string }) {
                     <article key={c.id} className={`res-clause ${c.severity}${i === open ? ' is-on' : ''}`}>
                       <h2>{c.title}</h2>
                       <em>{LEVELS[c.severity].label}</em>
-                      <div className={`res-mean${i === open && lit === 'meaning' ? ' is-read' : ''}`}>
+                      <div className={`res-mean${i === open && lit.part === 'meaning' ? ' is-read' : ''}`}>
                         <h3>In simple words</h3>
-                        <p className="res-plain">{c.plain_english}</p>
+                        <p className="res-plain">
+                          <Spoken text={c.plain_english} upto={i === open && lit.part === 'meaning' ? lit.upto : 0} />
+                        </p>
                       </div>
                       {c.severity !== 'standard' && ask(c) && (
-                        <section className={i === open && lit === 'asking' ? 'is-read' : ''}>
+                        <section className={i === open && lit.part === 'asking' ? 'is-read' : ''}>
                           <h3>What to ask for</h3>
-                          <p>{ask(c)}</p>
+                          <p>
+                            <Spoken text={ask(c)} upto={i === open && lit.part === 'asking' ? lit.upto : 0} />
+                          </p>
                         </section>
                       )}
                       <button type="button" className="res-more" onClick={() => setOriginal(!original)}>

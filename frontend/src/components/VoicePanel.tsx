@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { PipecatClient } from '@pipecat-ai/client-js';
+import { Avatar } from '@voqalize/avatar/react';
 import { VoqalizeMediaManager, createVoqalizeTransport } from '@voqalize/client-transport';
 import { startCall } from '../api';
 import './VoicePanel.css';
@@ -32,6 +33,9 @@ export default function VoicePanel({ id, tapped, asked, onCommand, onSpoken, onP
   const [talking, setTalking] = useState(false); // is the agent speaking?
   const [expanded, setExpanded] = useState(false); // phones: is the conversation open?
   const pending = useRef<Props['asked']>(null); // tapped before the call was ready
+  const [client, setClient] = useState<PipecatClient | null>(null); // the face follows this
+  const [showFace, setShowFace] = useState(false); // off until they ask for it
+  const [face, setFace] = useState('emily'); // matches the voice that is speaking
 
   // keep the newest words in view
   useEffect(() => {
@@ -112,6 +116,8 @@ export default function VoicePanel({ id, tapped, asked, onCommand, onSpoken, onP
     setPractising(false);
     setTalking(false);
     call.current = null;
+    setClient(null);
+    setFace('emily');
     setState('idle');
     setMuted(false);
   }
@@ -149,6 +155,7 @@ export default function VoicePanel({ id, tapped, asked, onCommand, onSpoken, onP
         onUICommand: ({ command, payload }) => {
           const data = (payload ?? {}) as Command & { on?: boolean };
           if (command === 'practice') setPractising(Boolean(data.on));
+          else if (command === 'set_face') setFace((payload as { face: string }).face);
           else if (command === 'download' && data.what === 'conversation') save();
           else if (command === 'end_call' || command === 'new_document') {
             leaving.current = command === 'end_call' ? 'end' : 'new';
@@ -166,6 +173,7 @@ export default function VoicePanel({ id, tapped, asked, onCommand, onSpoken, onP
       },
     });
     call.current = client;
+    setClient(client);
 
     try {
       const params = await startCall(id);
@@ -212,18 +220,32 @@ export default function VoicePanel({ id, tapped, asked, onCommand, onSpoken, onP
   return (
     <aside className={`voice is-${state}${talking ? ' is-talking' : ''}${expanded ? ' is-expanded' : ''}`}>
       <header>
-        <h2>Your adviser</h2>
-        {status && (
-          <span className="voice-status">
-            <svg width="36" height="16" viewBox="0 0 36 16" aria-hidden="true">
-              <path d="M2 6v4" /><path d="M8 3v10" /><path d="M14 1v14" /><path d="M20 4v8" /><path d="M26 2v12" /><path d="M32 6v4" />
+        {showFace && client && (
+          <Avatar client={client} character={practising ? 'rohan' : face} motionGain={0.5} className="voice-face" />
+        )}
+        <div className="voice-title">
+          <h2>Your adviser</h2>
+          {status && (
+            <span className="voice-status">
+              <svg width="36" height="16" viewBox="0 0 36 16" aria-hidden="true">
+                <path d="M2 6v4" /><path d="M8 3v10" /><path d="M14 1v14" /><path d="M20 4v8" /><path d="M26 2v12" /><path d="M32 6v4" />
+              </svg>
+              {status}
+            </span>
+          )}
+        </div>
+        {state !== 'idle' && (
+          <button type="button" className="voice-face-button" aria-pressed={showFace} onClick={() => setShowFace(!showFace)}>
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+              <circle cx="8" cy="5.5" r="3" /><path d="M2.5 14c.8-3 3-4 5.5-4s4.7 1 5.5 4" />
             </svg>
-            {status}
-          </span>
+            {showFace ? 'Hide face' : 'Show face'}
+          </button>
         )}
       </header>
 
       {practising && <p className="voice-practice">Practice: you are talking to the other side. Say stop to finish.</p>}
+      {/* phones only: the latest words, while the conversation is closed */}
       {state === 'live' && latest && <p className="voice-latest">{latest}</p>}
 
       <div className="voice-log" ref={log} aria-live="polite">

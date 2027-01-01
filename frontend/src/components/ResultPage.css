@@ -34,6 +34,8 @@
 .res-mean, .res-clause section { margin-left: -12px; margin-right: -12px; padding-left: 12px; padding-right: 12px; transition: background 0.3s; }
 .res-mean { margin-top: 16px; padding-top: 8px; padding-bottom: 1px; }
 .res-mean.is-read, .res-clause section.is-read { background: #f6ebd3; box-shadow: inset 3px 0 0 var(--gold); }
+/* the words already spoken */
+.res-said { background: #e9cf9b; border-radius: 3px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 .res-clause h2, .res-list-pane h2 { margin: 0; font: 400 2.4rem/1.1 var(--display); }
 .res-clause em { display: block; margin-top: 6px; font-style: normal; font-weight: 600; font-size: 0.875rem; color: #2f6b47; }
 .res-clause.critical em { color: #8f2d27; }
@@ -140,4 +142,5 @@
   .res-pane, .res-pane.is-hidden { display: block; }
   .res-clause, .res-list-pane { display: block; padding: 14px 0; break-inside: avoid; }
   .res-original { display: block; }
+  .res-said { background: none; }
 }
