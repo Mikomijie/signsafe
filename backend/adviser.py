@@ -39,8 +39,8 @@ HINDI_WRITE = re.compile(r"(message|massage|मैसेज|मेसेज|स�
 WRITE_ASK = re.compile(r"\b(write|draft|compose|prepare|type)\b.*\b(message|email|mail|letter|it)\b")
 # "I can't see the texts or the writing"
 SEE_AGAIN = re.compile(r"\b(see|show|open|where)\b.*\b(message|draft|email|letter|writing|text|texts)\b")
-ADVICE = re.compile(r"\b(one ?liner|one line|advice|advise me|should i sign|would you sign)\b")
-
+ADVICE = re.compile(r"\b(one ?liner|one line|your advice|any advice|give me advice|i need advice|"
+                    r"advise me|what do you advise|should i sign|would you sign)\b")
 
 def language_asked_for(raw: str, current: str) -> str | None:
     """The language they asked to switch to, if it is not the one we are speaking."""

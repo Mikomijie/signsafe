@@ -381,10 +381,13 @@ class SignSafeBrain(GeminiBrain):
         ask = (f"Write a message from the person who was asked to sign this {self.analysis.document_type}, "
                "to the other side, asking for changes before signing.\n"
                "Rules: polite and confident, plain English, under 180 words. Start with a greeting, "
-               "using the other side's name only if it is given below. One numbered line for each "
-               "point, saying the change wanted. Use only facts and figures given below. Do not say "
-               "anything is illegal or unenforceable. No subject line, no signature, no markdown, "
-               "no placeholders in brackets. End by asking to discuss it.\n"
+               "using the other side's name only if it is given below. Then one sentence saying which "
+               "agreement this is about. Then one numbered line for each point. The notes below are "
+               "advice to the writer, so turn each into a direct request to the other side that starts "
+               "with 'Please'. Never write 'I'd ask'. Never write 'this clause': say what it is about. "
+               "Use only facts and figures given below. Do not say anything is illegal or "
+               "unenforceable. No subject line, no signature, no markdown, no placeholders in "
+               "brackets. End by asking to discuss it.\n"
                f"Summary of the document: {self.analysis.summary}\nPoints:\n{points}")
         try:
             reply = await asyncio.wait_for(
